@@ -398,6 +398,7 @@ textarea.code{width:100%;min-height:160px;box-sizing:border-box;font:12px/1.4 va
 .modal img{max-width:100%;border-radius:8px;border:1px solid var(--line);-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}
 @media (prefers-reduced-motion:no-preference){ .msg{transition:color .2s} }
 </style>
+<link rel="stylesheet" href="css/workspace.css">
 </head>
 <body>
 <div class="app">
@@ -406,7 +407,7 @@ textarea.code{width:100%;min-height:160px;box-sizing:border-box;font:12px/1.4 va
       <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1d6bd6"/><g fill="#fff"><path d="M7 15l6-6 3 3-6 6z"/><path d="M16 12l3-3 6 6-3 3z" opacity=".75"/><path d="M7 24l6-6 3 3-6 6z" opacity=".75"/><path d="M16 21l3-3 6 6-3 3z"/></g></svg>
       <b>Раскладка</b>
     </div>
-    <div class="proj"><input id="projName" aria-label="Название проекта" maxlength="80"></div>
+    <div class="proj"><input id="projName" aria-label="Название проекта" maxlength="80"><small id="draftStatus" role="status">Черновик</small></div>
     <div class="top-actions">
       <button class="icon" id="btnHelp" type="button" aria-label="Как пользоваться" title="Как пользоваться"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 015 0c0 1.7-2.5 2-2.5 4"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg></button>
       <button class="btn" id="btnPhoto" type="button" aria-label="Фото проекта" title="Фото проекта: план и расчёт одной картинкой"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span class="t-long">Фото</span></button>
@@ -424,10 +425,23 @@ textarea.code{width:100%;min-height:160px;box-sizing:border-box;font:12px/1.4 va
     </nav>
 
     <section class="mapcol" id="mapcol" aria-label="План пола">
+      <div class="maptools" role="toolbar" aria-label="Управление планом">
+        <button class="mode-switch" id="mapMode" type="button" data-view="pan" aria-pressed="false" title="Переключить между правкой и обзором"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20l4-1 12-12-3-3L5 16zM14 7l3 3"/></svg><span>Правка</span></button>
+        <span class="map-caption" id="mapCaption" hidden>Обзор плана</span>
+        <div class="group" aria-label="История правок">
+          <button class="icon" type="button" data-view="undo" title="Отменить действие" aria-label="Отменить действие" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5l-6 6 6 6M3 11h10a6 6 0 016 6v2"/></svg></button>
+          <button class="icon" type="button" data-view="redo" title="Повторить действие" aria-label="Повторить действие" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l6 6-6 6M21 11H11a6 6 0 00-6 6v2"/></svg></button>
+        </div>
+        <div class="group" aria-label="Масштаб и размер карты">
+          <button class="icon" type="button" data-view="zoom-out" title="Уменьшить" aria-label="Уменьшить"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
+          <button class="icon" type="button" data-view="zoom-in" title="Увеличить" aria-label="Увеличить"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5v14"/></svg></button>
+          <button class="icon" type="button" data-view="fit" title="Весь план" aria-label="Весь план"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg></button>
+          <button class="icon" type="button" data-view="expand" title="На весь экран" aria-label="На весь экран" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6"/></svg></button>
+        </div>
+      </div>
       <div class="mapbar" role="toolbar" aria-label="Действия на карте">
         <div class="ctxbar" id="ctxbar"></div>
         <div class="viewbtns" role="group" aria-label="Вид карты">
-          <button class="tbtn" data-view="fit" type="button" title="Вписать план в экран"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span class="t-opt">Вписать</span></button>
           <button class="tbtn" data-view="labels" type="button" title="Размеры на карте"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 9v6M21 9v6"/></svg><span class="t-opt">Размеры</span></button>
           <button class="tbtn" data-view="style" type="button" title="Схема: подрезки и типы планок яркими цветами"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="13" width="7" height="7" fill="currentColor"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/></svg><span class="t-opt">Схема</span></button>
         </div>
@@ -447,7 +461,6 @@ textarea.code{width:100%;min-height:160px;box-sizing:border-box;font:12px/1.4 va
         <div class="statusrow">
           <div class="pills" id="status"></div>
           <div class="viewbtns" role="group" aria-label="Вид карты">
-            <button class="tbtn" data-view="fit" type="button" aria-label="Вписать план в экран"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
             <button class="tbtn" data-view="labels" type="button" aria-label="Размеры на карте"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 9v6M21 9v6"/></svg></button>
             <button class="tbtn" data-view="style" type="button" aria-label="Схема: подрезки яркими цветами"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="13" width="7" height="7" fill="currentColor"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/></svg></button>
           </div>
@@ -463,26 +476,27 @@ textarea.code{width:100%;min-height:160px;box-sizing:border-box;font:12px/1.4 va
 
       <!-- 1. Комнаты -->
       <div class="tabbody" data-body="plan">
-        <div class="sec install" id="installBox" hidden></div>
-        <div class="sec">
-          <h3>Комнаты <small id="floorSum"></small></h3>
+        <div class="sec room-section">
+          <div class="section-heading"><h3>Комнаты <small id="floorSum"></small></h3><button class="btn primary small" id="addRoomButton" type="button" data-act="room-add-open" aria-expanded="false">+ Комната</button></div>
           <div class="rstrip" id="roomList"></div>
           <div class="addroom" id="addRoomBox" hidden>
             <div class="grid2">
-              <label class="fld"><span>Длина</span><span class="inp"><input id="newL" inputmode="decimal" value="4200"><i>мм</i></span></label>
-              <label class="fld"><span>Ширина</span><span class="inp"><input id="newW" inputmode="decimal" value="3600"><i>мм</i></span></label>
+              <label class="fld"><span>Длина</span><span class="inp"><input id="newL" inputmode="decimal" enterkeyhint="done" value="4200"><i>мм</i></span></label>
+              <label class="fld"><span>Ширина</span><span class="inp"><input id="newW" inputmode="decimal" enterkeyhint="done" value="3600"><i>мм</i></span></label>
             </div>
-            <button class="btn primary" type="button" data-act="room-add-rect">Добавить прямоугольную</button>
+            <div class="row-btns"><button class="btn primary" type="button" data-act="room-add-rect">Добавить</button><button class="btn" type="button" data-act="add-start">Нарисовать</button></div>
+            <h4>Другие формы</h4>
             <div class="chips" id="tplNew"></div>
-            <p class="note">Новая комната встанет вплотную к выбранной, и между ними сразу появится проём. Комнату можно перетащить пальцем по карте или нарисовать прямо на карте: кнопка «+ Комната» под картой.</p>
+            <p class="note">Новая комната встанет рядом с выбранной. При необходимости переместите её на плане.</p>
           </div>
         </div>
         <div id="roomEditor"></div>
         <details class="acc" data-acc="floor"><summary><b>Стены между комнатами</b><small id="wallTSum"></small></summary><div class="accb">
-          <label class="fld"><span>Толщина перегородок</span><span class="inp"><input id="wallT" data-k="set.wallT" data-num inputmode="decimal"><i>мм</i></span></label>
+          <label class="fld"><span>Толщина перегородок</span><span class="inp"><input id="wallT" data-k="set.wallT" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
           <p class="note">Комнаты прилипают друг к другу через стену этой толщины. Когда комната встаёт вплотную к соседней, в общей стене сразу появляется проём, а размеры стены делятся по стыку.</p>
         </div></details>
         <div class="sec"><button class="btn primary next" type="button" data-act="go" data-v="mat">Дальше: покрытие <span aria-hidden="true">→</span></button></div>
+        <div class="sec install" id="installBox" hidden></div>
       </div>
 
       <!-- 2. Покрытие -->
@@ -505,13 +519,13 @@ textarea.code{width:100%;min-height:160px;box-sizing:border-box;font:12px/1.4 va
           </div>
           <details class="acc" data-acc="plank" open><summary><b>Своя планка</b><small id="plankSum"></small></summary><div class="accb">
             <div class="grid3">
-              <label class="fld"><span>Длина L</span><span class="inp"><input id="matL" data-mk="L" data-num inputmode="decimal"><i>мм</i></span></label>
-              <label class="fld"><span>Ширина W</span><span class="inp"><input id="matW" data-mk="W" data-num inputmode="decimal"><i>мм</i></span></label>
-              <label class="fld"><span>Толщина</span><span class="inp"><input id="matT" data-mk="T" data-num inputmode="decimal"><i>мм</i></span></label>
+              <label class="fld"><span>Длина L</span><span class="inp"><input id="matL" data-mk="L" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
+              <label class="fld"><span>Ширина W</span><span class="inp"><input id="matW" data-mk="W" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
+              <label class="fld"><span>Толщина</span><span class="inp"><input id="matT" data-mk="T" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
             </div>
             <div class="grid2">
               <label class="fld"><span>Форма</span><span class="inp"><select id="matShape" data-mk="shape"><option value="plank">Прямоугольная</option><option value="chevron">Французская (скос)</option><option value="tile">Плитка / модуль</option></select></span></label>
-              <label class="fld"><span>Шов между элементами</span><span class="inp"><input id="matJoint" data-mk="joint" data-num inputmode="decimal"><i>мм</i></span></label>
+              <label class="fld"><span>Шов между элементами</span><span class="inp"><input id="matJoint" data-mk="joint" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
             </div>
             <div class="grid2">
               <label class="fld"><span>Название своего размера</span><span class="inp"><input class="txt" id="customName" placeholder="Дуб 1500×150"></span></label>
@@ -522,14 +536,14 @@ textarea.code{width:100%;min-height:160px;box-sizing:border-box;font:12px/1.4 va
         </div>
         <details class="acc" data-acc="mount"><summary><b>Монтаж и упаковка</b><small id="mountSum"></small></summary><div class="accb">
           <div class="grid2">
-            <label class="fld"><span>Зазор у стен</span><span class="inp"><input id="setGap" data-k="set.gap" data-num inputmode="decimal"><i>мм</i></span></label>
-            <label class="fld"><span>Пропил пилы</span><span class="inp"><input id="setKerf" data-k="set.kerf" data-num inputmode="decimal"><i>мм</i></span></label>
+            <label class="fld"><span>Зазор у стен</span><span class="inp"><input id="setGap" data-k="set.gap" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
+            <label class="fld"><span>Пропил пилы</span><span class="inp"><input id="setKerf" data-k="set.kerf" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
           </div>
           <p class="note">Зазор — отступ от стен под плинтус. Ламинат и доска 8–10 мм, кварцвинил 3–5 мм, клеевой винил 0–2 мм.</p>
           <div class="grid3">
-            <label class="fld"><span>Шт в пачке</span><span class="inp"><input id="setPerPack" data-k="set.perPack" data-num inputmode="decimal"><i>шт</i></span></label>
-            <label class="fld"><span>или м² в пачке</span><span class="inp"><input id="setPackM2" data-k="set.packM2" data-num inputmode="decimal"><i>м²</i></span></label>
-            <label class="fld"><span>Запас на брак</span><span class="inp"><input id="setReserve" data-k="set.reserve" data-num inputmode="decimal"><i>%</i></span></label>
+            <label class="fld"><span>Шт в пачке</span><span class="inp"><input id="setPerPack" data-k="set.perPack" data-num inputmode="decimal" enterkeyhint="done"><i>шт</i></span></label>
+            <label class="fld"><span>или м² в пачке</span><span class="inp"><input id="setPackM2" data-k="set.packM2" data-num inputmode="decimal" enterkeyhint="done"><i>м²</i></span></label>
+            <label class="fld"><span>Запас на брак</span><span class="inp"><input id="setReserve" data-k="set.reserve" data-num inputmode="decimal" enterkeyhint="done"><i>%</i></span></label>
           </div>
         </div></details>
         <div class="sec"><button class="btn primary next" type="button" data-act="go" data-v="pat">Дальше: рисунок <span aria-hidden="true">→</span></button></div>
@@ -569,7 +583,7 @@ textarea.code{width:100%;min-height:160px;box-sizing:border-box;font:12px/1.4 va
             <button data-act="dir" data-v="diag" type="button">45°</button>
             <button data-act="dir" data-v="custom" type="button">Свой угол</button>
           </div>
-          <label class="fld" id="customAngleFld" hidden><span>Угол к опорной стене</span><span class="inp"><input id="patAngle" data-pk="angle" data-num inputmode="decimal"><i>°</i></span></label>
+          <label class="fld" id="customAngleFld" hidden><span>Угол к опорной стене</span><span class="inp"><input id="patAngle" data-pk="angle" data-num inputmode="decimal" enterkeyhint="done"><i>°</i></span></label>
           <label class="fld" id="chevFld" hidden><span>Угол французской ёлки (скос торца)</span><span class="inp"><select id="chevAngle" data-pk="chevAngle" data-num><option value="30">30°</option><option value="45">45°</option><option value="60">60°</option></select></span></label>
           <p class="note" id="dirNote"></p>
           <div class="row-btns" id="flipBtns">
@@ -579,16 +593,16 @@ textarea.code{width:100%;min-height:160px;box-sizing:border-box;font:12px/1.4 va
         </div></details>
         <details class="acc" data-acc="offs"><summary><b>Точный сдвиг</b><small id="offSum"></small></summary><div class="accb">
           <div class="grid2">
-            <label class="fld" id="offBFld"><span id="offBLabel">Сдвиг от опорной стены</span><span class="inp"><input id="offB" data-pk="offB" data-num inputmode="decimal"><i>мм</i></span></label>
-            <label class="fld"><span id="offALabel">Сдвиг вдоль стены</span><span class="inp"><input id="offA" data-pk="offA" data-num inputmode="decimal"><i>мм</i></span></label>
+            <label class="fld" id="offBFld"><span id="offBLabel">Сдвиг от опорной стены</span><span class="inp"><input id="offB" data-pk="offB" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
+            <label class="fld"><span id="offALabel">Сдвиг вдоль стены</span><span class="inp"><input id="offA" data-pk="offA" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
           </div>
         </div></details>
         <details class="acc" data-acc="comp" id="compSec"><summary><b>Рамка и вставки</b><small id="compRoom"></small></summary><div class="accb"><div id="compBox"></div></div></details>
         <details class="acc" data-acc="rules"><summary><b>Правила подрезки</b><small id="rulesSum"></small></summary><div class="accb">
           <div class="grid3">
-            <label class="fld" data-show="bond"><span>Кусок не короче</span><span class="inp"><input id="minPiece" data-pk="minPiece" data-num inputmode="decimal"><i>мм</i></span></label>
-            <label class="fld" data-show="bond"><span>Разбег стыков</span><span class="inp"><input id="minStag" data-pk="minStag" data-num inputmode="decimal"><i>мм</i></span></label>
-            <label class="fld"><span>Узкая подрезка, если меньше</span><span class="inp"><input id="minEdge" data-pk="minEdge" data-num inputmode="decimal"><i>мм</i></span></label>
+            <label class="fld" data-show="bond"><span>Кусок не короче</span><span class="inp"><input id="minPiece" data-pk="minPiece" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
+            <label class="fld" data-show="bond"><span>Разбег стыков</span><span class="inp"><input id="minStag" data-pk="minStag" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
+            <label class="fld"><span>Узкая подрезка, если меньше</span><span class="inp"><input id="minEdge" data-pk="minEdge" data-num inputmode="decimal" enterkeyhint="done"><i>мм</i></span></label>
           </div>
           <button class="btn small" type="button" data-act="shuffle" data-show="random">Перемешать разбег</button>
         </div></details>
