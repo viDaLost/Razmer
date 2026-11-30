@@ -33,7 +33,7 @@ const ICON = {
 
 const KEY_DRAFT = 'raskladka.draft.v1', KEY_PROJ = 'raskladka.projects.v1', KEY_MATS = 'raskladka.mats.v1', KEY_UI = 'raskladka.ui.v2';
 let S = defaultState();
-const UI = { tab: 'plan', mode: 'rooms', style: 'wood', labels: true, room: 'r1', target: 'floor', matTarget: 'main', catView: 'eng', addTpl: null, addPrev: null, sel: null, hl: null, step: 10, variants: null, helpSeen: false, mapH: null, addRoom: false, delArm: null, wallFocus: -1, wall: null, open: {}, item: null, place: null, ghost: null };
+const UI = { tab: 'plan', mode: 'rooms', style: 'wood', labels: true, room: 'r1', target: 'floor', matTarget: 'main', catView: 'eng', addTpl: null, addPrev: null, sel: null, hl: null, step: 10, variants: null, helpSeen: false, mapH: null, pan: false, expanded: false, pickRef: false, addRoom: false, delArm: null, wallFocus: -1, wall: null, open: {}, item: null, place: null, ghost: null };
 /* шаг определяет, что делает палец на карте */
 const MODE_OF = { plan: 'rooms', mat: 'view', pat: 'pattern', res: 'view' };
 let MODEL = null;
@@ -202,7 +202,7 @@ function readColors() {
   const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
   COL = { canvas: g('--canvas'), grid: g('--grid'), wall: g('--wall'), gap: g('--gapzone'), schA: g('--sch-a'), schB: g('--sch-b'), seam: g('--seam'), chalk: g('--chalk'), onChalk: g('--on-chalk'), tape: g('--tape'), tapeSoft: g('--tape-soft'), bad: g('--bad'), badSoft: g('--bad-soft'), ink: g('--ink'), muted: g('--muted'), panel: g('--panel'), line: g('--line'), mono: g('--font-mono') || 'monospace', body: g('--font-body') || 'sans-serif' };
 }
-const view = { s: 0.1, cx: 0, cy: 0, fitted: false };
+const view = { s: 0.1, cx: 0, cy: 0, fitted: false, autoFit: true };
 const cv = $('#plan'); let CW = 300, CH = 300, DPR = 1;
 const room = id => S.rooms.find(r => r.id === id);
 const curRoom = () => room(UI.room) || S.rooms[0];
@@ -387,7 +387,7 @@ function render(ctx, W, H, vw, opt) {
     }
   }
   // шаг «Комнаты»: выбранная стена, углы, перенос, поворот, новая комната
-  if (live && mode === 'rooms') {
+  if (live && mode === 'rooms' && !UI.pan) {
     if (RG && RG.g && UI.wall && UI.wall.rid === R.id && UI.wall.i < RG.g.n) {
       const g = RG.g, i = UI.wall.i, Lp = g.poly.length, a = g.wIdx[i], b = i + 1 < g.n ? g.wIdx[i + 1] : Lp;
       ctx.save(); ctx.strokeStyle = COL.tape; ctx.globalAlpha = 0.7; ctx.lineWidth = 10; ctx.lineCap = 'round'; ctx.beginPath();
@@ -422,7 +422,7 @@ function render(ctx, W, H, vw, opt) {
     }
   }
   // шаг «Рисунок»: опорная стена и стрелка направления
-  const gz = live ? gizmo() : null;
+  const gz = live && !UI.pan ? gizmo() : null;
   if (gz) {
     const rw = refWallOf(gz.u);
     if (rw) {
@@ -493,29 +493,86 @@ function pillText(ctx, text, x, y, bg, fg, align) {
 }
 
 function resizeCanvas() {
-  const r = cv.getBoundingClientRect(); DPR = window.devicePixelRatio || 1;
-  CW = Math.max(50, r.width); CH = Math.max(50, r.height);
+  const r = cv.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return;
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  CW = r.width; CH = r.height;
   cv.width = Math.round(CW * DPR); cv.height = Math.round(CH * DPR);
-  if (!view.fitted) fitView(); draw();
+  if (!view.fitted || (view.autoFit && gestureSnapshot === null)) fitView(); draw();
 }
 function floorBBox() { const pts = []; for (const r of S.rooms) { const G = MODEL && MODEL.geo[r.id]; const g = G && G.g ? G.g : roomGeom(r); pts.push(...g.poly); } return pts.length ? bboxOf(pts) : null; }
 function fitView() {
   const b = floorBBox(); if (!b) return;
   // сверху запас под ручку поворота комнаты
-  const m = CW < 560 ? 44 : 56, top = 22, w = Math.max(1, b.u1 - b.u0), h = Math.max(1, b.v1 - b.v0);
-  view.s = Math.min((CW - 2 * m) / w, (CH - 2 * m - top) / h); view.cx = (b.u0 + b.u1) / 2; view.cy = (b.v0 + b.v1) / 2 - top / 2 / view.s; view.fitted = true;
+  const m = Math.min(CW < 560 ? 36 : 56, CW * 0.16, CH * 0.22), top = Math.min(24, CH * 0.12);
+  const w = Math.max(1, b.u1 - b.u0), h = Math.max(1, b.v1 - b.v0);
+  view.s = Math.max(0.0001, Math.min((CW - 2 * m) / w, (CH - 2 * m - top) / h));
+  view.cx = (b.u0 + b.u1) / 2; view.cy = (b.v0 + b.v1) / 2 - top / 2 / view.s;
+  view.fitted = true; view.autoFit = true;
 }
 let drawQueued = false;
 function draw() { if (drawQueued) return; drawQueued = true; requestAnimationFrame(() => { drawQueued = false; render(cv.getContext('2d'), CW, CH, view, { k: DPR, style: UI.style, labels: UI.labels, live: true }); }); }
 
 /* ================= пересчёт и сохранение черновика ================= */
 let computeQueued = false, panelTimer = 0, saveTimer = 0;
+const undoStack = [], redoStack = [];
+let lastSnapshot = null, gestureSnapshot = null, editField = null, lastEditField = null;
+const snapshot = () => JSON.stringify(projData());
+function syncHistory() {
+  $('[data-view="undo"]').disabled = !undoStack.length;
+  $('[data-view="redo"]').disabled = !redoStack.length;
+}
+function resetHistory() {
+  undoStack.length = redoStack.length = 0;
+  lastSnapshot = snapshot(); lastEditField = null; syncHistory();
+}
+function recordEdit() {
+  if (gestureSnapshot !== null) return;
+  const next = snapshot();
+  if (lastSnapshot === null) { lastSnapshot = next; return; }
+  if (next === lastSnapshot) return;
+  if (!editField || editField !== lastEditField) {
+    undoStack.push(lastSnapshot);
+    if (undoStack.length > 40) undoStack.shift();
+  }
+  redoStack.length = 0; lastSnapshot = next; lastEditField = editField;
+  syncHistory();
+}
+function restoreState(data) {
+  const pid = S.pid; S = JSON.parse(data); S.pid = pid;
+  UI.item = UI.wall = UI.place = UI.ghost = UI.addTpl = UI.addPrev = UI.sel = UI.hl = UI.variants = null;
+  UI.delArm = null; UI.wallFocus = -1; UI.addRoom = false; UI.pickRef = false;
+  recomputeNow(); if (view.autoFit) fitView(); syncAll(); draw();
+}
+function moveHistory(undo) {
+  if (gestureSnapshot !== null) return;
+  recordEdit();
+  const from = undo ? undoStack : redoStack, to = undo ? redoStack : undoStack;
+  if (!from.length) return;
+  to.push(lastSnapshot); lastSnapshot = from.pop(); lastEditField = null;
+  restoreState(lastSnapshot); flushDraft(); syncHistory();
+  say(undo ? 'Последнее изменение отменено.' : 'Изменение восстановлено.', 'ok');
+}
+function draftStatus(text) { $('#draftStatus').textContent = text; }
+function flushDraft() {
+  clearTimeout(saveTimer);
+  const draft = gestureSnapshot === null ? S : Object.assign(JSON.parse(gestureSnapshot), { pid: S.pid });
+  draftStatus(lsSet(KEY_DRAFT, JSON.stringify(draft)) ? 'Черновик сохранён' : 'Черновик не сохранён');
+}
+function persistOnLeave() {
+  const active = document.activeElement;
+  if (active && active.matches('input[inputmode="decimal"]')) active.blur();
+  flushDraft();
+}
+window.addEventListener('pagehide', persistOnLeave);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persistOnLeave(); });
 function recompute() { MODEL = computeAll(); fixTargets(); draw(); renderStatus(); renderPieceInfo(); }
 function invalidate(opts) {
-  opts = opts || {};
-  if (!computeQueued) { computeQueued = true; requestAnimationFrame(() => { computeQueued = false; recompute(); }); }
+  opts = opts || {}; recordEdit();
+  if (!computeQueued) { computeQueued = true; setTimeout(() => { computeQueued = false; recompute(); }, gestureSnapshot !== null && !opts.fast ? 55 : 0); }
   clearTimeout(panelTimer); panelTimer = setTimeout(() => { refreshLight(); if (UI.tab === 'res') renderResults(); }, opts.fast ? 0 : 220);
-  clearTimeout(saveTimer); saveTimer = setTimeout(() => lsSet(KEY_DRAFT, JSON.stringify(S)), 600);
+  clearTimeout(saveTimer); draftStatus('Сохраняю черновик…');
+  if (gestureSnapshot === null) saveTimer = setTimeout(flushDraft, 250);
 }
 function refreshLight() { renderRoomList(); renderRoomKV(); renderClosure(); renderWallHints(); renderRoomSums(); renderSums(); }
 /* краткие итоги в заголовках свёрнутых разделов */
@@ -571,13 +628,15 @@ function matKeyName(key) { if (key === 'main') return 'Основное'; const 
 
 /* ================= строка состояния и сообщения ================= */
 let msgTimer = 0;
-function say(text, kind, sticky) { const el = $('#msg'); el.textContent = text; el.className = 'msg' + (kind ? ' ' + kind : ''); clearTimeout(msgTimer); if (!sticky) msgTimer = setTimeout(modeHint, clamp(3000 + text.length * 50, 4000, 12000)); }
-const MODE_HINT = {
-  rooms: 'Нажмите на комнату — выберу её, на стену — проём, ниша, дуга. Выбранную комнату тяните пальцем, круглая ручка — поворот.',
-  view: 'Нажмите на доску — покажу, как её пилить. Карту двигайте пальцем, масштаб — двумя пальцами.',
-  pattern: 'Тяните рисунок пальцем, карту — двумя пальцами. Ручка на стрелке поворачивает рисунок, касание стены — рисунок вдоль неё.',
-};
-function modeHint() { const el = $('#msg'); el.className = 'msg'; el.textContent = MODE_HINT[UI.mode] || ''; }
+function say(text, kind, sticky) { const el = $('#msg'); el.textContent = text; el.className = 'msg' + (kind ? ' ' + kind : '') + (sticky ? ' action-hint' : ''); clearTimeout(msgTimer); if (!sticky) msgTimer = setTimeout(modeHint, clamp(3000 + text.length * 50, 4000, 12000)); }
+function modeHint() {
+  const el = $('#msg'); el.className = 'msg';
+  if (UI.pan && UI.mode !== 'view') el.textContent = 'Обзор: перемещайте и масштабируйте план.';
+  else if (UI.mode === 'rooms') el.textContent = 'Выберите комнату или стену. Для обзора смените режим.';
+  else if (UI.mode === 'pattern') el.textContent = 'Тяните рисунок внутри комнаты. Смените режим для обзора.';
+  else if (UI.tab === 'mat') el.textContent = 'Выберите покрытие. План обновится автоматически.';
+  else el.textContent = 'Коснитесь планки, чтобы увидеть размеры подрезки.';
+}
 function renderStatus() {
   const el = $('#status'); if (!MODEL) { el.innerHTML = ''; return; }
   const errs = S.rooms.filter(r => MODEL.geo[r.id] && MODEL.geo[r.id].err), parts = [];
@@ -864,11 +923,12 @@ function startGesture() {
   if (pts.length >= 2) { const a = pts[0], b = pts[1], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2; gest = { type: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, s0: view.s, w: s2w(mx, my), moved: true }; UI.addPrev = null; return; }
   const p = pts[0], R = curRoom(), RG = R && MODEL && MODEL.geo[R.id];
   gest = { type: 'pan', sx: p.x, sy: p.y, moved: false, cx: view.cx, cy: view.cy };
+  if ((UI.pan && UI.mode !== 'view') || UI.pickRef) return;
   if (UI.mode === 'pattern') {
     const gz = gizmo();
     if (gz && Math.hypot(p.x - gz.tx, p.y - gz.ty) < 26) { Object.assign(gest, { type: 'prot', c: dirCtx(UI.target), P: curP() }); return; }
     const res = MODEL && MODEL.byKey[UI.target];
-    if (res && !res.err) { const P = curP(), F = res.unit.parts[0].frame; Object.assign(gest, { type: 'pattern', P, F, offA: num(P.offA), offB: num(P.offB), kind: res.unit.kind }); }
+    if (res && !res.err && res.unit.roomIds.includes(roomAt(s2w(p.x, p.y)))) { const P = curP(), F = res.unit.parts[0].frame; Object.assign(gest, { type: 'pattern', P, F, offA: num(P.offA), offB: num(P.offB), kind: res.unit.kind }); }
   } else if (UI.mode === 'rooms') {
     if (UI.addTpl) { Object.assign(gest, { type: 'add', w0: snapPoint(s2w(p.x, p.y), null) }); return; }
     // ставим проём или нишу: ведём пальцем по стене, отпускаем — встаёт
@@ -908,20 +968,31 @@ function startGesture() {
     }
   }
 }
-cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); const r = cv.getBoundingClientRect(); ptrs.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top }); startGesture(); });
+function rollbackGesture() {
+  if (gestureSnapshot === null || snapshot() === gestureSnapshot) return;
+  const pid = S.pid; S = JSON.parse(gestureSnapshot); S.pid = pid;
+  recomputeNow(); renderPlanTab(); if (UI.tab === 'pat') renderPatTab(); draw();
+}
+cv.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  cv.setPointerCapture(e.pointerId);
+  if (!ptrs.size) { if (document.activeElement?.matches('input,select,textarea')) document.activeElement.blur(); recordEdit(); gestureSnapshot = snapshot(); clearTimeout(saveTimer); }
+  else if (ptrs.size === 1) { rollbackGesture(); UI.ghost = null; UI.addPrev = null; }
+  const r = cv.getBoundingClientRect(); ptrs.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top }); startGesture();
+});
 cv.addEventListener('pointermove', e => {
   if (!ptrs.has(e.pointerId) || !gest) return;
   const r = cv.getBoundingClientRect(); ptrs.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top });
   if (gest.type === 'pinch') {
     const pts = [...ptrs.values()]; if (pts.length < 2) return;
     const a = pts[0], b = pts[1], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-    view.s = clamp(gest.s0 * d / gest.d0, 0.005, 20); view.cx = gest.w[0] - (mx - CW / 2) / view.s; view.cy = gest.w[1] - (my - CH / 2) / view.s; draw(); return;
+    view.autoFit = false; view.s = clamp(gest.s0 * d / gest.d0, Math.min(gest.s0, 0.001), 20); view.cx = gest.w[0] - (mx - CW / 2) / view.s; view.cy = gest.w[1] - (my - CH / 2) / view.s; draw(); return;
   }
   const p = ptrs.get(e.pointerId), dx = p.x - gest.sx, dy = p.y - gest.sy;
   if (!gest.moved && Math.hypot(dx, dy) < 5) return;
   gest.moved = true;
   const wx = dx / view.s, wy = dy / view.s;
-  if (gest.type === 'pan') { view.cx = gest.cx - wx; view.cy = gest.cy - wy; draw(); }
+  if (gest.type === 'pan') { view.autoFit = false; view.cx = gest.cx - wx; view.cy = gest.cy - wy; draw(); }
   else if (gest.type === 'pattern') {
     const F = gest.F;
     gest.P.offA = Math.round(gest.offA + wx * F.e1[0] + wy * F.e1[1]);
@@ -1000,6 +1071,15 @@ function finishAdd(r) {
   afterRooms(msg || 'Комната «' + r.name + '» добавлена. Тяните её пальцем к соседней — прилипнет, и появится проём. Круглая ручка сверху — поворот.');
   renderCtxbar();
 }
+function finishGestureHistory() {
+  if (ptrs.size) return;
+  gestureSnapshot = null; recordEdit(); flushDraft();
+}
+function cancelPointer(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.clear(); gest = null; rollbackGesture();
+  UI.ghost = UI.addPrev = null; draw(); renderCtxbar(); modeHint(); finishGestureHistory();
+}
 function endPointer(e) {
   if (!ptrs.has(e.pointerId)) return;
   const g = gest, last = ptrs.get(e.pointerId), wasTap = g && !g.moved && g.type !== 'pinch' && ptrs.size === 1;
@@ -1016,11 +1096,16 @@ function endPointer(e) {
         else finishAdd(newRoom('Комната ' + (S.rooms.length + 1), rectWalls(W, H), Math.min(g.w0[0], w1[0]), Math.min(g.w0[1], w1[1])));
       }
     }
-    gest = null; return;
+    gest = null; finishGestureHistory(); return;
   }
-  if (g && g.type === 'place' && ptrs.size === 0) { placeGhost(); gest = null; return; }
-  if (wasTap && g.type !== 'prot' && g.type !== 'rrot') selectAt(g.sx, g.sy);
-  if (ptrs.size) startGesture(); else gest = null;
+  if (g && g.type === 'place' && ptrs.size === 0) { placeGhost(); gest = null; finishGestureHistory(); return; }
+  if (wasTap && g.type !== 'prot' && g.type !== 'rrot' && (!UI.pan || UI.mode === 'view')) selectAt(g.sx, g.sy);
+  if (ptrs.size) {
+    // После щипка оставшийся палец продолжает движение карты, а не правку.
+    if (g && g.type === 'pinch' && ptrs.size === 1) {
+      const p = [...ptrs.values()][0]; gest = { type: 'pan', sx: p.x, sy: p.y, cx: view.cx, cy: view.cy, moved: true };
+    } else startGesture();
+  } else gest = null;
   if (g && g.moved && ['corner', 'bend', 'room', 'rrot'].includes(g.type)) {
     const msg = g.type === 'bend' ? '' : syncAutoDoors([g.rid]);
     recomputeNow(); if (g.type === 'room') selectNewDoor(); renderPlanTab(); renderCtxbar(); invalidate({ fast: true });
@@ -1032,12 +1117,14 @@ function endPointer(e) {
     UI.item = g.it; UI.room = g.it.rid; recomputeNow(); renderPlanTab(); renderCtxbar(); invalidate({ fast: true });
     const r2 = itemRef(g.it); if (r2) say(itemText(r2) + (r2.type === 'door' ? (r2.x.to ? ' — проём в «' + roomName(r2.x.to) + '».' : ' — проём наружу (соседней комнаты за стеной нет).') : '.'), 'ok');
   }
+  finishGestureHistory();
 }
 /* «призрак» при установке: ближайшая стена под пальцем, по центру пальца */
 function ghostAt(w) {
   const nw = nearestWall(w, null, 56); if (!nw) return null;
   const kind = UI.place, door = kind === 'door', pr = door ? { width: 900, depth: 0, kind: 'door' } : (NICHE_PRESET[kind] || NICHE_PRESET.radiator);
-  let width = Math.min(pr.width, Math.max(door ? DOOR_MIN : NICHE_MIN, Math.floor(nw.L.c - 100))), pos = nw.t - width / 2;
+  if (nw.L.c < (door ? DOOR_MIN : NICHE_MIN)) return null;
+  let width = Math.min(pr.width, Math.max(door ? DOOR_MIN : NICHE_MIN, Math.floor(nw.L.c - 100)), Math.floor(nw.L.c)), pos = nw.t - width / 2;
   if (door) { const a = (MODEL.adj || []).find(x => x.a === nw.rid && x.i === nw.i && nw.t >= x.o0 && nw.t <= x.o1); if (a) { width = Math.min(width, Math.floor(a.o1 - a.o0)); pos = clamp(pos, a.o0, a.o1 - width); } }
   pos = snapPos(nw.rid, nw.i, nw.L, pos, width);
   return { rid: nw.rid, i: nw.i, pos, width, depth: pr.depth, type: door ? 'door' : 'niche', kind: pr.kind, L: nw.L };
@@ -1053,10 +1140,10 @@ function placeGhost() {
   const ref = itemRef(it); say((ref ? itemText(ref) : 'Готово') + '. Тяните по стене, кружки на краях — ширина' + (gh.type === 'niche' ? ', ромб — глубина' : '') + '.', 'ok');
 }
 cv.addEventListener('pointerup', endPointer);
-cv.addEventListener('pointercancel', endPointer);
+cv.addEventListener('pointercancel', cancelPointer);
 cv.addEventListener('wheel', e => {
   e.preventDefault(); const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, w = s2w(mx, my);
-  view.s = clamp(view.s * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), 0.005, 20);
+  view.autoFit = false; view.s = clamp(view.s * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), 0.0001, 20);
   view.cx = w[0] - (mx - CW / 2) / view.s; view.cy = w[1] - (my - CH / 2) / view.s; draw();
 }, { passive: false });
 function selectAt(x, y) {
@@ -1071,16 +1158,19 @@ function selectAt(x, y) {
     else if (had) modeHint();
     renderCtxbar(); draw(); return;
   }
-  if (UI.mode === 'pattern') {
+  if (UI.mode === 'pattern' && UI.pickRef) {
     const res = MODEL.byKey[UI.target], u = res && !res.err ? res.unit : null;
     const hit = u && (u.kind === 'floor' || u.kind === 'room') ? wallAt(x, y, u.roomIds) : null;
     if (hit) {
+      UI.pickRef = false;
       const P = curP(); P.refWall = hit.i; if (u.kind === 'floor') P.refRoom = hit.rid; P.dir = 'along';
       clearVariants(); recomputeNow(); centerTarget(UI.target, true); syncPatInputs(); syncPatternUI(); renderRefSelects(); renderCtxbar(); invalidate({ fast: true });
       say('Рисунок пошёл вдоль стены ' + (hit.i + 1) + (S.rooms.length > 1 ? ' (' + roomName(hit.rid) + ')' : '') + '. «Поперёк» и стрелка меняют угол.', 'ok');
       return;
     }
+    say('Коснитесь стены для выравнивания рисунка.', null, true); return;
   }
+  if (UI.tab === 'mat') return;
   const rid = roomAt(w);
   if (rid && rid !== UI.room) { UI.room = rid; renderPlanTab(); renderCtxbar(); if (UI.tab === 'pat') renderPatTab(); }
   let found = null;
@@ -1092,6 +1182,8 @@ function selectAt(x, y) {
     UI.target = found.key; UI.variants = null; syncPatInputs(); syncPatternUI(); renderCtxbar(); renderStatus(); if (UI.tab === 'pat') renderPatTab();
     say('Двигаю: ' + unitName(found.key).toLowerCase() + '.', 'ok'); draw(); return;
   }
+  if (UI.tab !== 'res') return;
+  if (found && UI.expanded) setExpanded(false);
   UI.sel = found && !(UI.sel && UI.sel.key === found.key && UI.sel.id === found.id) ? found : null;
   renderPieceInfo(); draw();
 }
@@ -1104,40 +1196,38 @@ function renderCtxbar() {
     const W = wallOk(), IR = itemRef();
     const PLACE_KINDS = [['door', 'Проём'], ['radiator', 'Ниша под батарею'], ['wardrobe', 'Ниша под шкаф'], ['box', 'Выступ, короб']];
     if (UI.place) {
-      h = '<span class="ctx-t"><b>Ведите пальцем по стене</b> — отпустите, где нужно</span>' +
-        PLACE_KINDS.map(([k, t]) => '<button class="chip" type="button" data-act="place-kind" data-v="' + k + '" aria-pressed="' + (UI.place === k) + '">' + t + '</button>').join('') + BTN('place-cancel', 'Отмена');
+      h = BTN('place-cancel', 'Отмена', '', 'mode-cancel') +
+        PLACE_KINDS.map(([k, t]) => '<button class="chip" type="button" data-act="place-kind" data-v="' + k + '" aria-pressed="' + (UI.place === k) + '">' + t + '</button>').join('');
     } else if (IR) {
       const x = IR.x, door = IR.type === 'door', box = x.kind === 'box', shared = door && (MODEL.adj || []).some(a => a.a === IR.r.id && a.i === (x.wall | 0));
-      const cin = (label, f, v) => '<label class="inp ctxin"><span>' + label + '</span><input data-itf="' + f + '" inputmode="decimal" value="' + mm(v) + '" aria-label="' + label + '"><i>мм</i></label>';
-      h = BTN('item-back', ICON.back, ' aria-label="Готово" title="Готово"', 'ghost') +
+      const cin = (label, f, v) => '<label class="inp ctxin secondary-action"><span>' + label + '</span><input data-itf="' + f + '" inputmode="decimal" enterkeyhint="done" value="' + mm(v) + '" aria-label="' + label + '"><i>мм</i></label>';
+      h = BTN('item-back', 'Готово', '', 'mode-cancel') + BTN('item-details', 'Размеры', '', 'primary') +
         (door ? '<span class="ctx-t"><b>' + (x.full ? 'Проход' : 'Проём') + '</b></span>' : '<div class="seg mini" role="group" aria-label="Ниша или выступ"><button type="button" data-act="item-kind" data-v="niche" aria-pressed="' + !box + '">Ниша</button><button type="button" data-act="item-kind" data-v="box" aria-pressed="' + box + '">Выступ</button></div>') +
         cin('шир.', 'width', x.width) + (door ? '' : cin(box ? 'выступ' : 'глуб.', 'depth', x.depth)) + cin('от угла', 'pos', x.pos) +
         (shared ? '<button class="chip" type="button" data-act="item-full" aria-pressed="' + !!x.full + '">Во всю стену</button>' : '') +
         (!door && !box ? '<button class="chip" type="button" data-act="item-floor" aria-pressed="' + (x.floor === false) + '">Без пола</button>' : '') +
         BTN('item-del', 'Удалить', '', 'danger');
     } else if (UI.addTpl) {
-      h = '<span class="ctx-t"><b>Нажмите на карту</b>' + (UI.addTpl === 'rect' ? ' или нарисуйте пальцем' : '') + '</span>' +
-        TEMPLATES.map(t => '<button class="chip" type="button" data-act="add-tpl" data-tpl="' + t.id + '" aria-pressed="' + (UI.addTpl === t.id) + '">' + esc(t.name) + '</button>').join('') +
-        BTN('add-cancel', 'Отмена');
+      h = BTN('add-cancel', 'Отмена', '', 'mode-cancel') +
+        TEMPLATES.map(t => '<button class="chip" type="button" data-act="add-tpl" data-tpl="' + t.id + '" aria-pressed="' + (UI.addTpl === t.id) + '">' + esc(t.name) + '</button>').join('');
     } else if (W) {
-      const c = dist(W.g.corners[W.i], W.g.corners[(W.i + 1) % W.g.n]), isArc = Math.abs(W.g.arcs[W.i]) >= 0.5;
-      h = BTN('wall-back', ICON.back, ' aria-label="Назад к комнате" title="Назад к комнате"', 'ghost') + '<span class="ctx-t">Стена <b>' + (W.i + 1) + '</b> · ' + mm(c) + '</span>' +
+      const isArc = Math.abs(W.g.arcs[W.i]) >= 0.5;
+      h = BTN('wall-back', 'Готово', '', 'mode-cancel') +
         (isArc ? '' : BTN('wall-door', ICON.plus + 'Проём') + BTN('wall-niche', ICON.plus + 'Ниша') + BTN('wall-box', ICON.plus + 'Выступ')) +
         BTN('wall-arc', isArc ? 'Сделать прямой' : '⌒ Дуга') + (isArc ? '' : BTN('wall-cut', 'Угол здесь', ' title="Разделить стену в месте касания"'));
     } else {
-      const r = curRoom();
-      h = BTN('add-start', ICON.plus + 'Комната', '', 'primary') + BTN('place-start', ICON.plus + 'Проём', ' data-v="door" title="Поставить проём: ведите пальцем по стене"') + BTN('place-start', ICON.plus + 'Ниша', ' data-v="radiator" title="Поставить нишу или выступ: ведите пальцем по стене"') + (r ? '<span class="ctx-sep"></span>' + BTN('room-rotr', ICON.rot + '90°', ' title="Повернуть «' + esc(r.name) + '» на 90°"') + BTN('room-dup', ICON.copy + 'Копия', ' title="Копия «' + esc(r.name) + '»"') +
-        (S.rooms.length > 1 ? BTN('room-del', UI.delArm === 'room:' + r.id ? 'Точно удалить?' : 'Удалить', '', 'danger') : '') : '');
+      h = BTN('room-add-open', ICON.plus + 'Комната', '', 'primary') + BTN('place-start', ICON.plus + 'Проём', ' data-v="door"') + BTN('place-start', ICON.plus + 'Ниша', ' data-v="radiator"') + BTN('place-start', ICON.plus + 'Выступ', ' data-v="box"');
     }
   } else if (UI.mode === 'pattern') {
     const kind = targetKind(UI.target), P = curP();
-    if (kind === 'border') h = '<span class="ctx-t">Рамка идёт вдоль стен. Стрелки ◀ ▶ под картой сдвигают стыки.</span>' + BTN('optimize', ICON.star + 'Подобрать', '', 'primary');
+    if (kind === 'border') h = BTN('optimize', ICON.star + 'Подобрать', '', 'primary') + '<span class="ctx-t">Сдвигайте стыки стрелками</span>';
     else {
       const g = patDef(P.type).group, axis = g === 'herring' || g === 'chevron';
       h = BTN('optimize', ICON.star + 'Подобрать', '', 'primary') +
+        ((kind === 'floor' || kind === 'room') ? BTN('dir-pick', UI.pickRef ? 'Отмена' : 'По стене', ' aria-pressed="' + UI.pickRef + '"') : '') +
         '<div class="seg mini" role="group" aria-label="Направление"><button type="button" data-act="dir" data-v="along" aria-pressed="' + (P.dir === 'along') + '">' + (axis ? 'Ось вдоль' : 'Вдоль') + '</button><button type="button" data-act="dir" data-v="across" aria-pressed="' + (P.dir === 'across') + '">Поперёк</button><button type="button" data-act="dir" data-v="diag" aria-pressed="' + (P.dir === 'diag') + '">45°</button></div>' +
         BTN('rot-step', '↺ 15°', ' data-v="-15" title="Повернуть рисунок на 15° против часовой"') + BTN('rot-step', '↻ 15°', ' data-v="15" title="Повернуть рисунок на 15° по часовой"') +
-        '<label class="inp ang" title="Угол к опорной стене"><input id="ctxAngle" inputmode="decimal" value="' + f1(shownAngle(P)) + '" aria-label="Угол рисунка к опорной стене"><i>°</i></label>' +
+        '<label class="inp ang" title="Угол к опорной стене"><input id="ctxAngle" inputmode="decimal" enterkeyhint="done" value="' + f1(shownAngle(P)) + '" aria-label="Угол рисунка к опорной стене"><i>°</i></label>' +
         BTN('flipU', '⇄ Развернуть', ' title="Развернуть рисунок в обратную сторону"');
     }
   } else if (UI.tab === 'res') {
@@ -1146,7 +1236,7 @@ function renderCtxbar() {
     const M = S.mat, c = catById(M.cat);
     h = '<span class="ctx-t">Покрытие: <b>' + esc(c.name.toLowerCase()) + ' ' + mm(num(M.L)) + '×' + mm(num(M.W)) + '</b> · ' + esc(patDef(S.floorPat.type).name.toLowerCase()) + '</span>';
   }
-  el.innerHTML = h; el.hidden = !h; el.scrollLeft = 0; fadeMore(el); syncTgBack();
+  el.innerHTML = h; el.hidden = !h; el.scrollLeft = 0; fadeMore(el); syncMapMode(); syncOptimizeButtons(); syncTgBack();
 }
 /* полоса прокручивается вбок: справа мягкое затухание, пока есть что листать */
 function fadeMore(el) { if (!el) return; requestAnimationFrame(() => { el.classList.toggle('more', el.scrollWidth - el.clientWidth - el.scrollLeft > 4); }); }
@@ -1157,15 +1247,15 @@ window.addEventListener('resize', () => { fadeMore($('#ctxbar')); fadeMore($('#s
 function setTab(t) {
   if (!MODE_OF[t]) t = 'plan';
   const changed = UI.tab !== t; UI.tab = t; UI.mode = MODE_OF[t];
-  if (changed) { UI.addTpl = null; UI.addPrev = null; UI.wall = null; UI.item = null; UI.place = null; UI.ghost = null; UI.delArm = null; if (t === 'plan') { UI.sel = null; UI.hl = null; renderPieceInfo(); } }
+  if (changed) { UI.pan = false; UI.pickRef = false; UI.sel = null; UI.hl = null; renderPieceInfo(); if (t !== 'pat') UI.variants = null; UI.addTpl = null; UI.addPrev = null; UI.wall = null; UI.item = null; UI.place = null; UI.ghost = null; UI.delArm = null; }
   $$('.tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
   $$('.tabbody').forEach(b => { b.hidden = b.dataset.body !== t; });
   if (t === 'plan') renderPlanTab(); if (t === 'mat') renderMatTab(); if (t === 'pat') renderPatTab(); if (t === 'res') renderResults();
-  if (changed) { $('#panel').scrollTop = 0; syncToolbar(); renderStatus(); modeHint(); draw(); }
+  if (changed) { $('#panel').scrollTop = 0; syncToolbar(); renderStatus(); modeHint(); applyMapH(); draw(); }
   saveUI(); syncTgBack();
 }
 /* раскрывающиеся разделы: открытые запоминаем */
-const ACC_DEF = { shape: true, walls: false, doors: false, niches: false, own: false, pos: false, kv: false, floor: false, plank: true, mount: false, dir: false, offs: false, comp: false, rules: false };
+const ACC_DEF = { shape: false, walls: false, doors: false, niches: false, own: false, pos: false, kv: false, floor: false, plank: true, mount: false, dir: false, offs: false, comp: false, rules: false };
 const accOpen = k => k in UI.open ? !!UI.open[k] : !!ACC_DEF[k];
 const acc = (k, title, sum, body, sid) => '<details class="acc" data-acc="' + k + '"' + (accOpen(k) ? ' open' : '') + '><summary><b>' + title + '</b><small' + (sid ? ' id="' + sid + '"' : '') + '>' + sum + '</small></summary><div class="accb">' + body + '</div></details>';
 function applyAcc() { $$('details.acc[data-acc]').forEach(d => { const o = accOpen(d.dataset.acc); if (d.open !== o) d.open = o; }); }
@@ -1182,27 +1272,85 @@ function syncInputs() {
   setIn($('#projName'), S.name || '');
 }
 function syncPatInputs() { const P = curP(); $$('[data-pk]').forEach(el => setIn(el, P[el.dataset.pk])); const ca = $('#ctxAngle'); if (ca) setIn(ca, Math.round(shownAngle(P) * 10) / 10); renderSums(); }
-function readIn(t) { if (t.type === 'checkbox') return t.checked; if ('num' in t.dataset) { if (String(t.value).trim() === '') return undefined; const v = num(t.value, NaN); return Number.isFinite(v) ? v : undefined; } return t.value; }
-document.addEventListener('input', e => {
-  const t = e.target; if (!(t instanceof HTMLElement) || !t.closest('.app')) return;
-  if (t.id === 'projName') { S.name = t.value; invalidate(); return; }
+function measure(value) {
+  const text = String(value).trim().replace(/\s/g, '').replace(',', '.');
+  const parsed = Number(text);
+  return /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) && Number.isFinite(parsed) && Math.abs(parsed) <= 10000000 ? parsed : undefined;
+}
+function readIn(t) { if (t.type === 'checkbox') return t.checked; return 'num' in t.dataset ? measure(t.value) : t.value; }
+const isMeasureField = t => t.matches('input[inputmode="decimal"]');
+function fieldValue(t) {
+  if (t.dataset.k) return getK(t.dataset.k);
+  if (t.dataset.mk) return curMat(false)[t.dataset.mk];
+  if (t.dataset.pk) return curP()[t.dataset.pk];
+  const r = curRoom();
+  if (t.dataset.rk) return r[t.dataset.rk];
+  if (t.id === 'ctxAngle') return shownAngle(curP());
+  if (t.dataset.itf) { const ref = itemRef(); return ref && ref.x[t.dataset.itf]; }
+  if (t.dataset.rect) return r.walls[t.dataset.rect === 'L' ? 0 : 1].len;
+  if (t.dataset.w !== undefined) {
+    const w = r.walls[+t.dataset.w]; if (!w) return undefined;
+    return t.dataset.wf === 'ang' ? 180 - num(w.turn) : t.dataset.wf === 'rad' ? arcRadius(num(w.len), num(w.arc)) : t.dataset.wf === 'arc' ? Math.abs(num(w.arc)) : w.len;
+  }
+  if (t.dataset.d !== undefined) return r.doors[+t.dataset.d]?.[t.dataset.df];
+  if (t.dataset.n !== undefined) return r.niches[+t.dataset.n]?.[t.dataset.nf];
+  if (t.dataset.ins !== undefined) return r.inserts[+t.dataset.ins]?.[t.dataset.f];
+  if (t.dataset.bf) return r.border[t.dataset.bf];
+  return undefined;
+}
+function updateItemField(r, x, type, field, value) {
+  if (field === 'floor') { x.floor = value; return; }
+  const g = roomGeom(r), i = field === 'wall' ? value | 0 : x.wall | 0;
+  if (!straightWall(g, i)) return;
+  const L = wallLine(g, i), min = Math.min(type === 'door' ? DOOR_MIN : NICHE_MIN, L.c);
+  x.wall = i;
+  if (field === 'width') x.width = value;
+  if (field === 'pos') x.pos = value;
+  if (field === 'depth') x.depth = clamp(value, 20, 3000);
+  x.width = Math.round(clamp(num(x.width), min, L.c));
+  x.pos = Math.round(clamp(num(x.pos), 0, Math.max(0, L.c - x.width)));
+  if (type === 'door') { delete x.full; doorLink(r, x); }
+}
+function handleField(t) {
+  if (t.id === 'projName') { S.name = t.value; recordEdit(); clearTimeout(saveTimer); draftStatus('Сохраняю черновик…'); saveTimer = setTimeout(flushDraft, 250); return; }
   if (t.id === 'matUseMain') return;
-  if (t.id === 'ctxAngle') { const v = num(t.value, NaN), c = dirCtx(UI.target); if (!Number.isFinite(v) || !c) return; setDirection(curP(), v + (shownAngle(curP()) !== fullAngle(curP()) && fullAngle(curP()) >= 180 ? 180 : 0), c); clearVariants(); syncPatternUI(); invalidate(); return; }
-  if (t.dataset.k) { const v = readIn(t); if (v === undefined) return; setK(t.dataset.k, v); invalidate(); return; }
-  if (t.dataset.mk) { const v = readIn(t); if (v === undefined) return; const m = curMat(true); m[t.dataset.mk] = v; m.item = null; const tk = UI.matTarget === 'main' ? 'floor' : UI.matTarget; if (t.dataset.mk === 'shape' && v === 'chevron' && targetKind(tk) !== 'border') setPatternType(patOf(tk), 'chevron'); renderSizes(); invalidate(); return; }
+  if (t.id === 'ctxAngle') { const v = measure(t.value), c = dirCtx(UI.target); if (!Number.isFinite(v) || !c) return; setDirection(curP(), v + (shownAngle(curP()) !== fullAngle(curP()) && fullAngle(curP()) >= 180 ? 180 : 0), c); clearVariants(); syncPatternUI(); invalidate(); return; }
+  if (t.dataset.k) { const v = readIn(t); if (v === undefined) return; setK(t.dataset.k, Math.max(0, v)); invalidate(); return; }
+  if (t.dataset.mk) { const v = readIn(t); if (v === undefined) return; const m = curMat(true); m[t.dataset.mk] = typeof v === 'number' ? Math.max(0, v) : v; m.item = null; const tk = UI.matTarget === 'main' ? 'floor' : UI.matTarget; if (t.dataset.mk === 'shape' && v === 'chevron' && targetKind(tk) !== 'border') setPatternType(patOf(tk), 'chevron'); whenFree(renderSizes); invalidate(); return; }
   if (t.dataset.pk) { const v = readIn(t); if (v === undefined) return; const P = curP(); P[t.dataset.pk] = v; clearVariantMark(); if (['refRoom', 'refWall'].includes(t.dataset.pk)) { renderRefSelects(); recomputeNow(); centerTarget(UI.target, true); } if (t.dataset.pk === 'chevAngle') renderPatList(); invalidate(); return; }
   if (t.dataset.rk) { const r = curRoom(); const v = t.dataset.rk === 'name' ? t.value : readIn(t); if (v === undefined) return; r[t.dataset.rk] = v; invalidate(); return; }
   if (t.dataset.w !== undefined) { onWallInput(t); return; }
   if (t.dataset.itf) {
-    const ref = itemRef(); if (!ref) return; const v = num(t.value, NaN); if (!Number.isFinite(v)) return; const x = ref.x, f = t.dataset.itf;
-    if (f === 'width') x.width = clamp(v, ref.type === 'door' ? DOOR_MIN : NICHE_MIN, ref.L.c); else if (f === 'pos') x.pos = clamp(v, 0, Math.max(0, ref.L.c - num(x.width))); else if (f === 'depth') x.depth = clamp(v, 20, 3000);
-    if (ref.type === 'door') delete x.full; invalidate(); return;
+    const ref = itemRef(); if (!ref) return; const v = measure(t.value); if (v === undefined) return; updateItemField(ref.r, ref.x, ref.type, t.dataset.itf, v); invalidate(); return;
   }
-  if (t.dataset.rect) { const r = curRoom(), v = num(t.value, NaN); if (!(v >= 300) || !isRect(r)) return; (t.dataset.rect === 'L' ? [0, 2] : [1, 3]).forEach(i => { r.walls[i].len = v; }); invalidate(); return; }
-  if (t.dataset.n !== undefined) { const x = (curRoom().niches || [])[+t.dataset.n]; if (!x) return; const f = t.dataset.nf, v = readIn(t); if (v === undefined) return; x[f] = f === 'wall' ? (v | 0) : v; if (f === 'floor' || f === 'wall') renderRoomEditor(); invalidate(); return; }
-  if (t.dataset.d !== undefined) { const d = curRoom().doors[+t.dataset.d]; if (!d) return; const v = readIn(t); if (v === undefined) return; d[t.dataset.df] = t.dataset.df === 'wall' ? (v | 0) : v; delete d.full; invalidate(); return; }
+  if (t.dataset.rect) { const r = curRoom(), v = measure(t.value); if (!isRect(r)) return; if (!(v >= 300)) { say('Минимальный размер комнаты — 300 мм.', 'bad'); return; } (t.dataset.rect === 'L' ? [0, 2] : [1, 3]).forEach(i => { r.walls[i].len = v; }); invalidate(); return; }
+  if (t.dataset.n !== undefined) { const r = curRoom(), x = r.niches[+t.dataset.n]; if (!x) return; const v = readIn(t); if (v === undefined) return; updateItemField(r, x, 'niche', t.dataset.nf, v); invalidate(); editorLater(); return; }
+  if (t.dataset.d !== undefined) { const r = curRoom(), d = r.doors[+t.dataset.d]; if (!d) return; const v = readIn(t); if (v === undefined) return; updateItemField(r, d, 'door', t.dataset.df, v); invalidate(); editorLater(); return; }
   if (t.dataset.ins !== undefined) { const ins = curRoom().inserts[+t.dataset.ins]; if (!ins) return; const v = readIn(t); if (v === undefined) return; ins[t.dataset.f] = v; invalidate(); return; }
   if (t.dataset.bf) { const B = curRoom().border, v = readIn(t); if (v === undefined) return; B[t.dataset.bf] = v; invalidate(); return; }
+}
+function editInput(e) {
+  const t = e.target; if (!(t instanceof HTMLElement) || !t.closest('.app') || !t.matches('input,select')) return;
+  const numeric = isMeasureField(t);
+  if (e.type === 'input' && (numeric || t.matches('select,input[type="checkbox"]'))) return;
+  if (e.type === 'change' && !numeric && !t.matches('select,input[type="checkbox"]')) return;
+  editField = t;
+  // Число применяется после ввода целиком; промежуточные цифры не перестраивают план.
+  const v = numeric ? measure(t.value) : undefined;
+  if (numeric && v === undefined && fieldValue(t) !== undefined) {
+    t.value = fmtIn(fieldValue(t)); say('Проверьте числовое значение.', 'bad');
+  } else {
+    handleField(t);
+    const result = fieldValue(t);
+    if (numeric && result !== undefined && !(t.dataset.rect && !isRect(curRoom()))) t.value = fmtIn(result);
+  }
+  queueMicrotask(() => { editField = null; });
+}
+document.addEventListener('input', editInput);
+document.addEventListener('change', editInput);
+document.addEventListener('focusout', e => { if (lastEditField === e.target) lastEditField = null; });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.matches('input[inputmode="decimal"]')) { e.preventDefault(); e.target.blur(); }
 });
 function recomputeNow() { MODEL = computeAll(); fixTargets(); }
 /* после правки размеров комнаты: проёмы к соседям появляются и подстраиваются.
@@ -1216,11 +1364,10 @@ document.addEventListener('pointerup', ptrUp, true); document.addEventListener('
 function editorLater() { setTimeout(() => whenFree(() => { const ed = $('#roomEditor'); if (ed && ed.contains(document.activeElement)) editorDirty = true; else { editorDirty = false; renderRoomEditor(); applyAcc(); } }), 0); }
 document.addEventListener('change', e => {
   const t = e.target; if (!(t instanceof HTMLElement) || !t.closest('#roomEditor')) return;
-  if (t.dataset.w !== undefined || t.dataset.rect || ['x0', 'y0', 'a0'].includes(t.dataset.rk)) { const msg = syncAutoDoors([curRoom().id]); recomputeNow(); renderRoomList(); renderRoomSums(); invalidate({ fast: true }); if (msg) { say(msg, 'ok'); whenFree(renderCtxbar); editorLater(); } }
+  if (t.dataset.w !== undefined || t.dataset.rect || ['x0', 'y0', 'a0'].includes(t.dataset.rk)) { const msg = syncAutoDoors([curRoom().id]); recomputeNow(); if (view.autoFit) fitView(); renderRoomList(); renderRoomSums(); invalidate({ fast: true }); if (msg) { say(msg, 'ok'); whenFree(renderCtxbar); } editorLater(); }
 });
 document.addEventListener('change', e => {
   const t = e.target; if (!(t instanceof HTMLElement) || !t.dataset.itf) return;
-  const ref = itemRef(); if (ref && ref.type === 'door') doorLink(ref.r, ref.x);
   recomputeNow(); invalidate({ fast: true }); whenFree(() => { renderRoomEditor(); applyAcc(); }); const r2 = itemRef(); if (r2) say(itemText(r2), 'ok');
 });
 document.addEventListener('focusout', e => { if (editorDirty && e.target.closest && e.target.closest('#roomEditor')) editorLater(); });
@@ -1235,9 +1382,8 @@ function renderRoomList() {
   const cards = $$('.rcard[data-room]', el);
   if (cards.length === info.length && cards.every((c, i) => c.dataset.room === info[i].r.id)) {
     cards.forEach((c, i) => { const x = info[i]; c.setAttribute('aria-pressed', String(x.r.id === UI.room)); c.querySelector('b').textContent = x.r.name; const sm = c.querySelector('small'); sm.textContent = x.txt; sm.className = x.ok ? '' : 'err'; });
-    const add = $('.rcard.add', el); if (add) add.setAttribute('aria-expanded', String(!!UI.addRoom));
-  } else el.innerHTML = info.map(x => '<button class="rcard" type="button" data-act="room-select" data-room="' + x.r.id + '" aria-pressed="' + (x.r.id === UI.room) + '"><b>' + esc(x.r.name) + '</b><small' + (x.ok ? '' : ' class="err"') + '>' + x.txt + '</small></button>').join('') +
-    '<button class="rcard add" type="button" data-act="room-add-open" aria-expanded="' + !!UI.addRoom + '">' + ICON.plus + '<span>Комната</span></button>';
+      } else el.innerHTML = info.map(x => '<button class="rcard" type="button" data-act="room-select" data-room="' + x.r.id + '" aria-pressed="' + (x.r.id === UI.room) + '"><b>' + esc(x.r.name) + '</b><small' + (x.ok ? '' : ' class="err"') + '>' + x.txt + '</small></button>').join('');
+  $('#addRoomButton').setAttribute('aria-expanded', String(!!UI.addRoom));
   $('#floorSum').textContent = S.rooms.length + ' ' + plural(S.rooms.length, 'комната', 'комнаты', 'комнат') + ' · ' + fm2(total) + ' м²';
   const wt = $('#wallTSum'); if (wt) wt.textContent = mm(num(S.set.wallT, 120)) + ' мм';
 }
@@ -1256,9 +1402,9 @@ function wallCard(r, i, g, joints) {
     '<div class="seg mini" role="group" aria-label="Форма стены ' + (i + 1) + '"><button type="button" data-act="wall-shape" data-w="' + i + '" data-v="straight" aria-pressed="' + !isArc + '">Прямая</button><button type="button" data-act="wall-shape" data-w="' + i + '" data-v="arc" aria-pressed="' + isArc + '">Дуга</button></div>' +
     '<button class="icon" type="button" data-act="wall-split" data-w="' + i + '" title="Разделить стену пополам (добавить угол)" aria-label="Разделить стену ' + (i + 1) + '"' + (isArc ? ' disabled' : '') + '>' + ICON.split + '</button>' +
     '<button class="icon" type="button" data-act="wall-del" data-w="' + i + '" title="Удалить стену" aria-label="Удалить стену ' + (i + 1) + '"' + (r.walls.length <= 2 ? ' disabled' : '') + '>' + ICON.del + '</button></div>' +
-    '<div class="wrow"><label class="fld"><span>' + (isArc ? 'Длина по хорде' : 'Длина') + '</span><span class="inp"><input id="w' + i + 'len" data-w="' + i + '" data-wf="len" inputmode="decimal" value="' + mm(c) + '"><i>мм</i></span></label>' +
-    (isArc ? '<label class="fld"><span>Прогиб дуги</span><span class="inp"><input id="w' + i + 'arc" data-w="' + i + '" data-wf="arc" inputmode="decimal" value="' + mm(Math.abs(arc)) + '"><i>мм</i></span></label>' +
-      '<label class="fld"><span>или радиус</span><span class="inp"><input id="w' + i + 'rad" data-w="' + i + '" data-wf="rad" inputmode="decimal" value="' + mm(arcRadius(c, arc)) + '"><i>мм</i></span></label>' : '') + '</div>' +
+    '<div class="wrow"><label class="fld"><span>' + (isArc ? 'Длина по хорде' : 'Длина') + '</span><span class="inp"><input id="w' + i + 'len" data-w="' + i + '" data-wf="len" inputmode="decimal" enterkeyhint="done" value="' + mm(c) + '"><i>мм</i></span></label>' +
+    (isArc ? '<label class="fld"><span>Прогиб дуги</span><span class="inp"><input id="w' + i + 'arc" data-w="' + i + '" data-wf="arc" inputmode="decimal" enterkeyhint="done" value="' + mm(Math.abs(arc)) + '"><i>мм</i></span></label>' +
+      '<label class="fld"><span>или радиус</span><span class="inp"><input id="w' + i + 'rad" data-w="' + i + '" data-wf="rad" inputmode="decimal" enterkeyhint="done" value="' + mm(arcRadius(c, arc)) + '"><i>мм</i></span></label>' : '') + '</div>' +
     (isArc ? '<div class="wrow"><div class="seg mini" role="group" aria-label="Куда выгнута стена"><button type="button" data-act="wall-side" data-w="' + i + '" data-v="out" aria-pressed="' + (arc > 0) + '">Наружу</button><button type="button" data-act="wall-side" data-w="' + i + '" data-v="in" aria-pressed="' + (arc < 0) + '">Внутрь</button></div><span class="hint" id="w' + i + 'hint">длина по дуге ≈ ' + mm(arcLength(c, arc)) + ' мм</span></div>' : '') +
     (js.length ? '<div class="wjoin">По стыкам: ' + jointSegs(dist(g.corners[i], g.corners[(i + 1) % g.n]), js).map(sg => '<span' + (sg.to ? ' class="sh"' : '') + '>' + mm(sg.len) + '</span>' + (sg.to ? ' общая с «' + esc(roomName(sg.to)) + '»' : '')).join(' ') + '</div>' : '') +
     (items.length ? '<div class="wjoin">' + esc(items.join(' · ')) + '</div>' : '') +
@@ -1267,9 +1413,9 @@ function wallCard(r, i, g, joints) {
 function cornerRow(r, i) {
   const ang = innerOf(num(r.walls[i].turn)), v = Math.round(ang * 10) / 10;
   const chips = [[90, 'обычный'], [270, 'выступ'], [135, ''], [180, 'прямо']].map(([a, t]) => '<button class="chip" type="button" data-act="corner-set" data-w="' + i + '" data-v="' + a + '" aria-pressed="' + (Math.abs(v - a) < 0.05) + '" title="' + (t || a + '°') + '">' + a + '°' + (t ? ' ' + t : '') + '</button>').join('');
-  return '<div class="corner">Угол между стенами ' + i + ' и ' + (i + 1) + ': ' + chips + '<span class="inp"><input id="c' + i + 'ang" data-w="' + i + '" data-wf="ang" inputmode="decimal" value="' + f1(v) + '" aria-label="Угол между стенами ' + i + ' и ' + (i + 1) + '"><i>°</i></span></div>';
+  return '<div class="corner">Угол между стенами ' + i + ' и ' + (i + 1) + ': ' + chips + '<span class="inp"><input id="c' + i + 'ang" data-w="' + i + '" data-wf="ang" inputmode="decimal" enterkeyhint="done" value="' + f1(v) + '" aria-label="Угол между стенами ' + i + ' и ' + (i + 1) + '"><i>°</i></span></div>';
 }
-const fldIn = (label, attrs, val, unit) => '<label class="fld"><span>' + label + '</span><span class="inp"><input ' + attrs + ' inputmode="decimal" value="' + val + '">' + (unit ? '<i>' + unit + '</i>' : '') + '</span></label>';
+const fldIn = (label, attrs, val, unit) => '<label class="fld"><span>' + label + '</span><span class="inp"><input ' + attrs + ' inputmode="decimal" enterkeyhint="done" value="' + val + '">' + (unit ? '<i>' + unit + '</i>' : '') + '</span></label>';
 function wallSelect(attrs, cur, g, onlyStraight) {
   let o = ''; for (let i = 0; i < g.n; i++) { if (onlyStraight && Math.abs(g.arcs[i]) >= 0.5) continue; o += '<option value="' + i + '"' + (i === cur ? ' selected' : '') + '>' + (i + 1) + ' · ' + mm(dist(g.corners[i], g.corners[(i + 1) % g.n])) + '</option>'; }
   return '<label class="fld"><span>Стена</span><span class="inp"><select ' + attrs + ' data-num>' + o + '</select></span></label>';
@@ -1314,13 +1460,14 @@ function renderRoomEditor() {
       (box ? '' : '<label class="check"><input type="checkbox" id="n' + j + 'fl" data-n="' + j + '" data-nf="floor"' + (x.floor !== false ? ' checked' : '') + '> Кладём пол в нише</label>') + state + '</div>';
   }).join('');
   el.innerHTML =
-    '<div class="sec"><div class="rhead"><label class="fld"><span>Название комнаты</span><span class="inp"><input class="txt" id="rName" data-rk="name" value="' + esc(r.name) + '" maxlength="40"></span></label></div>' +
+    '<div class="sec room-main"><div class="rhead"><label class="fld"><span>Название комнаты</span><span class="inp"><input class="txt" id="rName" data-rk="name" value="' + esc(r.name) + '" maxlength="40"></span></label></div>' +
+    '<div class="grid2">' + fldIn(rect ? 'Длина' : 'Габарит по X', 'id="rL" data-rect="L"', mm(rect ? num(r.walls[0].len) : b.u1 - b.u0), 'мм') + fldIn(rect ? 'Ширина' : 'Габарит по Y', 'id="rW" data-rect="W"', mm(rect ? num(r.walls[1].len) : b.v1 - b.v0), 'мм') + '</div>' +
+    (!rect ? '<p class="note">Сложная форма: редактируйте длину каждой стены или преобразуйте в прямоугольник.</p><div class="row-btns"><button class="btn" type="button" data-act="room-rect">Сделать прямоугольником</button><button class="btn" type="button" data-act="room-walls">Стены</button></div>' : '') +
     '<div class="row-btns"><button class="btn small" type="button" data-act="room-rotr">' + ICON.rot + 'Повернуть 90°</button><button class="btn small" type="button" data-act="room-dup">' + ICON.copy + 'Копия</button>' +
     (S.rooms.length > 1 ? '<button class="btn small danger" type="button" data-act="room-del">' + (UI.delArm === 'room:' + r.id ? 'Точно удалить?' : 'Удалить') + '</button>' : '') + '</div>' +
     (G && G.err ? '<p class="note bad">' + esc(G.err) + '</p>' : '') + (G && G.warn ? '<p class="note warn">' + esc(G.warn) + '</p>' : '') + '</div>' +
-    acc('shape', 'Размер и форма', sm.shape,
-      '<div class="grid2">' + fldIn('Длина', 'id="rL" data-rect="L"', mm(rect ? num(r.walls[0].len) : b.u1 - b.u0), 'мм') + fldIn('Ширина', 'id="rW" data-rect="W"', mm(rect ? num(r.walls[1].len) : b.v1 - b.v0), 'мм') + '</div>' +
-      (rect ? '<p class="note">Прямоугольная комната: размеры меняются сразу. Для сложной формы выберите шаблон или правьте стены ниже.</p>' : '<button class="btn" type="button" data-act="room-rect">Сделать прямоугольником</button>') +
+    acc('shape', 'Изменить форму', sm.shape,
+      '<p class="note">Выберите шаблон или настройте стены и углы ниже.</p>' +
       '<div class="chips">' + TEMPLATES.filter(t => t.id !== 'rect').map(t => '<button class="chip" type="button" data-act="room-tpl" data-tpl="' + t.id + '">' + esc(t.name) + '</button>').join('') + '</div>', 'sum-shape') +
     acc('walls', 'Стены и углы', sm.walls,
       '<p class="note">Идите вдоль стен по часовой стрелке и вписывайте длины. Угол 90° — обычный, 270° — выступ внутрь комнаты. Стену можно сделать дугой. На карте нажмите на стену — появятся кнопки для неё.</p>' +
@@ -1367,7 +1514,7 @@ function renderRoomKV() {
 }
 function onWallInput(t) {
   const r = curRoom(), i = +t.dataset.w, w = r.walls[i]; if (!w) return;
-  const v = num(t.value, NaN); if (!Number.isFinite(v)) return;
+  const v = measure(t.value); if (v === undefined) return;
   const f = t.dataset.wf;
   if (f === 'len') { if (v <= 0) return; w.len = v; }
   else if (f === 'ang') { w.turn = 180 - v; $$('[data-act="corner-set"][data-w="' + i + '"]').forEach(b => b.setAttribute('aria-pressed', String(Math.abs(num(b.dataset.v) - v) < 0.05))); }
@@ -1441,7 +1588,7 @@ function addDoorOn(r, i, t) {
   const a = (MODEL.adj || []).find(x => x.a === r.id && x.i === i && (t === undefined || (t >= x.o0 - 1 && t <= x.o1 + 1)));
   let pos, w;
   if (a) { const span = a.o1 - a.o0; w = doorWidthFor(span); pos = a.o0 + (span - w) / 2; if (t !== undefined && span > w + 50) pos = clamp(t - w / 2, a.o0, a.o1 - w); S.noDoor = (S.noDoor || []).filter(k => k !== pairKey(r.id, a.b)); }
-  else { w = Math.min(900, Math.max(300, c - 200)); pos = t === undefined ? (c - w) / 2 : clamp(t - w / 2, 0, c - w); }
+  else { w = Math.min(900, Math.max(300, c - 200), c); pos = t === undefined ? (c - w) / 2 : clamp(t - w / 2, 0, c - w); }
   const d = { id: newId('d'), wall: i, pos: Math.round(pos), width: Math.round(w) }; if (a) { d.to = a.b; d.auto = true; if (w >= a.o1 - a.o0 - 1) d.full = true; }
   r.doors = r.doors || []; r.doors.push(d); UI.item = { type: 'door', rid: r.id, id: d.id }; UI.wall = null; return d;
 }
@@ -1461,7 +1608,7 @@ function focusLast(sec) { setTimeout(() => { const list = $$('details[data-acc="
 const NICHE_PRESET = { radiator: { kind: 'niche', width: 1200, depth: 120, name: 'под батарею' }, wardrobe: { kind: 'niche', width: 1500, depth: 600, name: 'под шкаф' }, box: { kind: 'box', width: 400, depth: 300, name: 'короб' } };
 function addNicheOn(r, i, t, preset) {
   const g = (MODEL.geo[r.id] || {}).g || roomGeom(r), c = dist(g.corners[i], g.corners[(i + 1) % g.n]), p = NICHE_PRESET[preset] || NICHE_PRESET.radiator;
-  const width = Math.min(p.width, Math.max(100, Math.round(c - 100))); let pos;
+  const width = Math.min(p.width, Math.max(100, Math.round(c - 100)), Math.floor(c)); let pos;
   if (t === undefined) pos = p.kind === 'box' ? 0 : (c - width) / 2;
   else { pos = clamp(t - width / 2, 0, c - width); if (p.kind === 'box') { if (t < 600) pos = 0; else if (c - t < 600) pos = c - width; } }
   const x = { id: newId('n'), kind: p.kind, wall: i, pos: Math.round(pos), width, depth: p.depth, floor: true, name: p.name };
@@ -1472,13 +1619,18 @@ function addNicheOn(r, i, t, preset) {
 const ACT = {
   'go': b => setTab(b.dataset.v),
   'room-select': b => { UI.room = b.dataset.room; UI.delArm = null; UI.wallFocus = -1; UI.wall = null; UI.item = null; UI.place = null; renderPlanTab(); renderCtxbar(); draw(); saveUI(); },
-  'room-add-open': () => { UI.addRoom = !UI.addRoom; $('#addRoomBox').hidden = !UI.addRoom; renderRoomList(); if (UI.addRoom) { const el = $('#newL'); if (el) el.focus(); } },
+  'room-add-open': () => {
+    UI.addRoom = !UI.addRoom; $('#addRoomBox').hidden = !UI.addRoom; renderRoomList();
+    if (UI.addRoom) { setExpanded(false); $('#addRoomBox').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  },
+  'room-walls': () => { UI.open.walls = true; applyAcc(); $('details[data-acc="walls"]').scrollIntoView({ block: 'start', behavior: 'smooth' }); },
+  'item-details': () => { const ref = itemRef(); if (!ref) return; setExpanded(false); selectItem(UI.item, true); const el = $('.orow[data-item="' + UI.item.id + '"]'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); },
   'room-add-rect': () => { const L = num($('#newL').value), W = num($('#newW').value); if (!(L >= 300 && W >= 300)) { say('Впишите длину и ширину новой комнаты в миллиметрах.', 'bad'); return; } addRoom(rectWalls(L, W), 'Комната ' + (S.rooms.length + 1)); },
   'room-add-tpl': b => { const t = TEMPLATES.find(x => x.id === b.dataset.tpl); if (t) addRoom(t.make(), t.name); },
   'room-dup': () => { const r = curRoom(), c = deep(r); c.id = newId('r'); c.name = r.name + ' (копия)'; c.doors = []; [c.x0, c.y0] = placeAttached(c.walls, c.a0); S.rooms.push(c); UI.room = c.id; UI.wall = null; const msg = syncAutoDoors([c.id]); recomputeNow(); selectNewDoor(); view.fitted = false; afterRooms(msg || 'Копия добавлена рядом.'); fitView(); draw(); },
   'room-rot': () => ACT['room-rotr'](),
   'room-rotr': () => { const r = curRoom(); rotateRoomBy(r, 90); const msg = syncAutoDoors([r.id]); afterRooms(msg || 'Комната повёрнута на 90° по часовой стрелке.'); },
-  'add-start': () => { UI.addTpl = 'rect'; UI.wall = null; UI.item = null; UI.place = null; renderCtxbar(); draw(); say('Нажмите на карту, где поставить комнату, или нарисуйте прямоугольник пальцем. У соседней стены комната прилипнет, и появится проём.', null, true); },
+  'add-start': () => { UI.pan = false; UI.addRoom = false; $('#addRoomBox').hidden = true; renderRoomList(); UI.addTpl = 'rect'; UI.wall = null; UI.item = null; UI.place = null; renderCtxbar(); draw(); say('Нажмите на карту, где поставить комнату, или нарисуйте прямоугольник пальцем. У соседней стены комната прилипнет, и появится проём.', null, true); },
   'add-tpl': b => { UI.addTpl = b.dataset.tpl; renderCtxbar(); say('Нажмите на карту, где поставить «' + (TEMPLATES.find(t => t.id === b.dataset.tpl) || {}).name + '».', null, true); },
   'add-cancel': () => { UI.addTpl = null; UI.addPrev = null; renderCtxbar(); modeHint(); draw(); },
   'rot-step': b => { const c = dirCtx(UI.target); if (!c) return; const P = curP(); setDirection(P, fullAngle(P) + num(b.dataset.v), c); clearVariants(); syncPatInputs(); syncPatternUI(); renderCtxbar(); invalidate({ fast: true }); say('Угол к опорной стене: ' + f1(shownAngle(P)) + '°.'); },
@@ -1501,7 +1653,7 @@ const ACT = {
   'wall-cut': () => { const W = wallOk(); if (!W) return; const c = num(W.r.walls[W.i] && W.r.walls[W.i].len), t = Math.round(clamp(W.t, 100, c - 100) / 10) * 10; if (!(c > 300)) return; splitWall(W.r, W.i, t); UI.wall = null; UI.open.walls = true; UI.wallFocus = W.i + 1; afterRooms('Стена разделена: ' + mm(t) + ' + ' + mm(c - t) + ' мм. Тяните новый угол на карте или впишите угол в разделе «Стены».'); },
   'door-full': b => { const ref = { r: curRoom(), d: curRoom().doors[+b.dataset.d] }; if (!ref.d) return; doorFull(ref.r, ref.d); ref.d.auto = true; afterRooms(ref.d.full ? 'Проход во всю общую стену: ' + mm(ref.d.width) + ' мм. Стена считается до угла соседней комнаты.' : 'Обычный проём ' + mm(ref.d.width) + ' мм по центру общей стены.'); },
   // проём и ниша, которые человек ставит сам
-  'place-start': b => { UI.place = b.dataset.v || 'door'; UI.item = null; UI.wall = null; UI.addTpl = null; renderCtxbar(); draw(); say('Ведите пальцем по стене: ' + (UI.place === 'door' ? 'проём' : 'ниша') + ' едет следом и показывает расстояния до углов. Отпустите — встанет там.', null, true); syncTgBack(); },
+  'place-start': b => { UI.pan = false; UI.place = b.dataset.v || 'door'; UI.item = null; UI.wall = null; UI.addTpl = null; renderCtxbar(); draw(); say('Ведите пальцем по стене: ' + (UI.place === 'door' ? 'проём' : 'ниша') + ' едет следом и показывает расстояния до углов. Отпустите — встанет там.', null, true); syncTgBack(); },
   'place-kind': b => { UI.place = b.dataset.v; renderCtxbar(); say('Ведите пальцем по стене и отпустите там, где нужно.', null, true); },
   'place-cancel': () => { UI.place = null; UI.ghost = null; renderCtxbar(); modeHint(); draw(); syncTgBack(); },
   'item-pick': b => { const it = { type: b.dataset.type, rid: curRoom().id, id: b.dataset.id }; if (!itemRef(it)) { say('Он на стене-дуге или за пределами стены — поправьте цифры.', 'bad'); return; } selectItem(it); },
@@ -1523,9 +1675,10 @@ const ACT = {
   'tone': b => { const m = curMat(true); m.tone = b.dataset.tone; renderTones(); invalidate(); if (UI.tab === 'pat') renderPatList(); },
   'save-custom': () => saveCustom(),
   // рисунок
-  'pat-target': b => { UI.target = b.dataset.key; UI.variants = null; renderPatTab(); renderCtxbar(); renderStatus(); draw(); },
+  'dir-pick': () => { UI.pickRef = !UI.pickRef; UI.pan = false; renderCtxbar(); draw(); if (UI.pickRef) say('Коснитесь стены, вдоль которой нужно уложить покрытие.', null, true); else modeHint(); },
+  'pat-target': b => { UI.pickRef = false; UI.target = b.dataset.key; UI.variants = null; renderPatTab(); renderCtxbar(); renderStatus(); draw(); },
   'pat': b => { const P = curP(); setPatternType(P, b.dataset.pat); clearVariants(); recomputeNow(); centerTarget(UI.target, true); renderPatTab(); renderCtxbar(); invalidate({ fast: true }); },
-  'dir': b => { const P = curP(); P.dir = b.dataset.v; P.flipU = false; clearVariants(); recomputeNow(); centerTarget(UI.target, true); syncPatternUI(); renderCtxbar(); invalidate({ fast: true }); },
+  'dir': b => { UI.pickRef = false; const P = curP(); P.dir = b.dataset.v; P.flipU = false; clearVariants(); recomputeNow(); centerTarget(UI.target, true); syncPatternUI(); renderCtxbar(); invalidate({ fast: true }); },
   'center': () => { recomputeNow(); centerTarget(UI.target, false); clearVariants(); invalidate({ fast: true }); },
   'corner0': () => { const P = curP(); P.offA = 0; P.offB = 0; syncPatInputs(); clearVariants(); invalidate({ fast: true }); },
   'optimize': () => optimize(),
@@ -1632,8 +1785,8 @@ function renderComposite() {
   (r.inserts || []).forEach((ins, j) => {
     const key = 'ins:' + r.id + ':' + ins.id;
     h += '<div style="display:grid;gap:8px;padding-top:8px;border-top:1px dashed var(--line)"><div class="whead"><b>Вставка ' + (j + 1) + ' · ' + esc(patDef(ins.pat.type).name) + '</b><button class="btn small" type="button" data-act="ins-edit" data-key="' + key + '"' + (UI.target === key ? ' disabled' : '') + '>' + (UI.target === key ? 'Настраиваем' : 'Рисунок') + '</button><button class="icon" type="button" data-act="ins-del" data-ins="' + j + '" aria-label="Удалить вставку ' + (j + 1) + '">' + ICON.del + '</button></div>' +
-      '<div class="grid2"><label class="fld"><span>Длина</span><span class="inp"><input id="i' + j + 'w" data-ins="' + j + '" data-f="w" data-num inputmode="decimal" value="' + mm(ins.w) + '"><i>мм</i></span></label><label class="fld"><span>Ширина</span><span class="inp"><input id="i' + j + 'h" data-ins="' + j + '" data-f="h" data-num inputmode="decimal" value="' + mm(ins.h) + '"><i>мм</i></span></label>' +
-      '<label class="fld"><span>Сдвиг вдоль стены 1</span><span class="inp"><input id="i' + j + 'dx" data-ins="' + j + '" data-f="dx" data-num inputmode="decimal" value="' + mm(ins.dx) + '"><i>мм</i></span></label><label class="fld"><span>Сдвиг от стены 1</span><span class="inp"><input id="i' + j + 'dy" data-ins="' + j + '" data-f="dy" data-num inputmode="decimal" value="' + mm(ins.dy) + '"><i>мм</i></span></label></div>' +
+      '<div class="grid2"><label class="fld"><span>Длина</span><span class="inp"><input id="i' + j + 'w" data-ins="' + j + '" data-f="w" data-num inputmode="decimal" enterkeyhint="done" value="' + mm(ins.w) + '"><i>мм</i></span></label><label class="fld"><span>Ширина</span><span class="inp"><input id="i' + j + 'h" data-ins="' + j + '" data-f="h" data-num inputmode="decimal" enterkeyhint="done" value="' + mm(ins.h) + '"><i>мм</i></span></label>' +
+      '<label class="fld"><span>Сдвиг вдоль стены 1</span><span class="inp"><input id="i' + j + 'dx" data-ins="' + j + '" data-f="dx" data-num inputmode="decimal" enterkeyhint="done" value="' + mm(ins.dx) + '"><i>мм</i></span></label><label class="fld"><span>Сдвиг от стены 1</span><span class="inp"><input id="i' + j + 'dy" data-ins="' + j + '" data-f="dy" data-num inputmode="decimal" enterkeyhint="done" value="' + mm(ins.dy) + '"><i>мм</i></span></label></div>' +
       '<div class="seg mini" role="group" aria-label="Поворот вставки"><button type="button" data-act="ins-rot" data-ins="' + j + '" data-v="0" aria-pressed="' + (num(ins.rot) === 0) + '">Прямо</button><button type="button" data-act="ins-rot" data-ins="' + j + '" data-v="45" aria-pressed="' + (num(ins.rot) === 45) + '">Ромбом 45°</button></div></div>';
   });
   if (!(r.inserts || []).length) h += '<p class="note">Прямоугольник со своим рисунком: «ковёр» из квадратов или ёлочки посреди палубы.</p>';
@@ -1725,14 +1878,23 @@ function centerTarget(key, quiet) {
   shiftP(F, P, du, dv); syncPatInputs();
   if (!quiet) say(pd.group === 'herring' || pd.group === 'chevron' ? 'Ось поставлена по центру — подрезки у противоположных стен одинаковые.' : pd.group === 'bond' && pd.id !== 'grid' ? 'Первый ряд целый, если последний выходит не уже половины доски. Иначе крайние ряды поровну.' : 'Рисунок по центру: подрезки у противоположных стен одинаковые.', 'ok');
 }
-let optimizing = false;
+let optJob = null;
+function syncOptimizeButtons() {
+  $$('[data-act="optimize"]').forEach(b => {
+    b.textContent = optJob ? 'Отмена · ' + optJob.progress + '%' : b.id === 'btnOptimize' ? 'Подобрать варианты' : 'Подобрать';
+    b.setAttribute('aria-busy', String(!!optJob));
+  });
+}
 async function optimize() {
-  if (optimizing || !MODEL) return; const key = UI.target, geo = MODEL.geo;
-  // кнопка «Подобрать» есть и в панели, и под картой
-  const optBtns = (dis, txt) => $$('[data-act="optimize"]').forEach(b => { b.disabled = dis; if (txt) b.textContent = txt; });
-  const u0 = buildUnit(key, S, geo); if (!u0) return;
+  if (optJob) { optJob.cancelled = true; return; }
+  if (!MODEL) return;
+  const key = UI.target, source = S, initial = snapshot(), working = JSON.parse(initial), geo = computeGeo(working);
+  const u0 = buildUnit(key, working, geo); if (!u0) return;
   const base = computeUnit(u0, true); if (base.err) { say(base.err, 'bad'); return; }
-  optimizing = true; optBtns(true);
+  const job = { progress: 0, cancelled: false }; optJob = job; syncOptimizeButtons();
+  const current = () => !job.cancelled && S === source && UI.tab === 'pat' && UI.target === key && snapshot() === initial;
+  const stopped = new Error('cancelled');
+  try {
   const P = u0.P, pd = patDef(P.type), M = u0.mat, F = u0.parts[0].frame, kind = u0.kind;
   const keep = !!P.keepCenter && (pd.group === 'herring' || pd.group === 'chevron') && kind !== 'border';
   let pu, pv;
@@ -1745,9 +1907,15 @@ async function optimize() {
   const Nu = onlyV ? 1 : onlyU ? 40 : N2, Nv = kind === 'border' ? 1 : onlyU ? 2 : onlyV ? 40 : N2;
   const A0 = num(P.offA), B0 = num(P.offB), seen = [];
   const at = (du, dv) => { if (kind === 'border') return [A0 + du, 0]; const w = F.vecW([du, dv]); return [A0 + w[0] * F.e1[0] + w[1] * F.e1[1], B0 + w[0] * F.e2[0] + w[1] * F.e2[1]]; };
-  const evalAt = (du, dv) => { const o = at(du, dv); P.offA = o[0]; P.offB = o[1]; const r = computeUnit(buildUnit(key, S, geo), true); const v = { s: r.err ? Infinity : r.score, du, dv, bad: r.bad, minT: r.minT, cuts: r.cuts, offA: Math.round(o[0]), offB: Math.round(o[1]) }; seen.push(v); return v; };
+  const evalAt = (du, dv) => { const o = at(du, dv); P.offA = o[0]; P.offB = o[1]; const r = computeUnit(buildUnit(key, working, geo), true); const v = { s: r.err ? Infinity : r.score, du, dv, bad: r.bad, minT: r.minT, cuts: r.cuts, offA: Math.round(o[0]), offB: Math.round(o[1]) }; seen.push(v); return v; };
   const starts = 6, levels = 3, total = Nu * Nv + starts * levels * 24; let cnt = 0;
-  const tick = async () => { if (++cnt % 6 === 0) { optBtns(true, 'Подбираю… ' + Math.min(99, Math.round(cnt / total * 100)) + '%'); await new Promise(r => setTimeout(r, 0)); } };
+  const tick = async () => {
+    if (++cnt % 6 === 0) {
+      job.progress = Math.min(99, Math.round(cnt / total * 100)); syncOptimizeButtons();
+      await new Promise(r => setTimeout(r, 0));
+      if (!current()) throw stopped;
+    }
+  };
   const coarse = [evalAt(0, 0)];
   for (let i = 0; i < Nu; i++) for (let j = 0; j < Nv; j++) { if (!i && !j) continue; coarse.push(evalAt(i / Nu * pu, j / Nv * pv)); await tick(); }
   coarse.sort((x, y) => x.s - y.s);
@@ -1765,18 +1933,24 @@ async function optimize() {
   for (const v of seen) {
     if (list.length >= 5) break;
     if (list.some(x => Math.hypot(x.offA - v.offA, x.offB - v.offB) < minSep)) continue;
-    P.offA = v.offA; P.offB = v.offB; const r = computeUnit(buildUnit(key, S, geo), true); if (r.err) continue;
+    P.offA = v.offA; P.offB = v.offB; const r = computeUnit(buildUnit(key, working, geo), true); if (r.err) continue;
     list.push({ offA: v.offA, offB: v.offB, s: r.score, bad: r.bad, minT: r.minT, cuts: r.cuts });
   }
   list.sort((x, y) => x.s - y.s);
   const best = list[0] || { offA: A0, offB: B0 };
-  P.offA = best.offA; P.offB = best.offB;
-  UI.variants = { key, list, cur: 0 };
-  optBtns(false); optimizing = false; $('#btnOptimize').textContent = 'Подобрать варианты'; renderCtxbar();
+  if (!current()) throw stopped;
+  const livePattern = patOf(key); livePattern.offA = best.offA; livePattern.offB = best.offB;
+  UI.variants = { key, list, cur: list.length ? 0 : -1 };
+  renderCtxbar();
   syncPatInputs(); renderVariants(); recompute(); invalidate({ fast: true });
+  if (list.length) { setExpanded(false); $('#variants').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
   const st = MODEL.byKey[key] && MODEL.byKey[key].stats;
   if (st && st.nBad) say('Вариант 1 применён: узких подрезок ' + st.nBad + '.' + (keep ? ' Снимите галочку «Только симметричные варианты» — без неё вариантов больше.' : ' Можно уменьшить порог в «Правилах» или сменить направление.'), 'bad');
   else say('Вариант 1 применён: узких подрезок нет, самый маленький кусок ' + (st ? mm(st.minT) : '—') + ' мм. Ниже — другие варианты.', 'ok');
+  } catch (error) {
+    if (error === stopped) { if (job.cancelled) say('Подбор отменён.'); }
+    else { console.error(error); say('Не удалось подобрать варианты. Попробуйте ещё раз.', 'bad'); }
+  } finally { optJob = null; syncOptimizeButtons(); }
 }
 /* стрелки под картой */
 $('#nudge').addEventListener('click', e => {
@@ -1985,7 +2159,9 @@ function wrapText(ctx, text, maxW) {
 }
 function planCanvas() {
   const b = floorBBox(); if (!b) return null;
-  const K = 2, W = 1000, head = 92, pad = 56, x0 = 28, tw = W - 2 * x0, s = (W - 2 * pad) / Math.max(1, b.u1 - b.u0), planH = Math.round(2 * pad + (b.v1 - b.v0) * s);
+  const W = 1000, head = 92, pad = 56, x0 = 28, tw = W - 2 * x0;
+  const s = Math.min((W - 2 * pad) / Math.max(1, b.u1 - b.u0), 1600 / Math.max(1, b.v1 - b.v0));
+  const planH = Math.round(2 * pad + (b.v1 - b.v0) * s);
   // текст под планом: раскладываем по строкам заранее, чтобы знать высоту картинки
   const R = reportParts(), items = [], meas = document.createElement('canvas').getContext('2d');
   const F = { h: '700 17px ' + COL.body, b: '600 13.5px ' + COL.body, t: '400 13.5px ' + COL.body, s: '400 12px ' + COL.body };
@@ -2000,7 +2176,9 @@ function planCanvas() {
   add('s', 'Жёлтым — подрезки, красным — узкие куски, синим — линия разметки. Размеры в мм. Ряды и подрезки по стенам — в приложении «Раскладка».', 0, 'muted', 14);
   const LH = { h: 26, b: 21, t: 20, s: 18 }, textH = items.reduce((t, it) => t + LH[it.font] + it.gap, 0) + 34;
   const H = head + planH + textH;
-  const c = document.createElement('canvas'); c.width = W * K; c.height = H * K; const ctx = c.getContext('2d');
+  // Ограничиваем размер: большие отчёты должны помещаться в память телефона.
+  const K = Math.min(2, 8192 / H, Math.sqrt(14000000 / (W * H)));
+  const c = document.createElement('canvas'); c.width = Math.round(W * K); c.height = Math.round(H * K); const ctx = c.getContext('2d');
   render(ctx, W, head + planH, { s, cx: (b.u0 + b.u1) / 2, cy: (b.v0 + b.v1) / 2 - head / 2 / s }, { k: K, style: UI.style, labels: true, live: false });
   ctx.setTransform(K, 0, 0, K, 0, 0); ctx.fillStyle = COL.panel; ctx.fillRect(0, 0, W, head - 16);
   ctx.fillStyle = COL.ink; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.font = '700 20px ' + COL.body; ctx.fillText(S.name || 'Раскладка', 24, 32);
@@ -2014,7 +2192,7 @@ function planCanvas() {
   return c;
 }
 async function exportImage() {
-  if (!MODEL) return; const c = planCanvas(); if (!c) return;
+  if (!MODEL) return; recomputeNow(); const c = planCanvas(); if (!c) return;
   const blob = await new Promise(res => c.toBlob(res, 'image/png')), name = fileSafe(S.name) + '.png';
   const r = blob ? await saveFile(name, blob, 'image/png') : 'fallback';
   if (r === 'saved') { say('Фото проекта сохранено.', 'ok'); return; } if (r === 'declined') return;
@@ -2101,17 +2279,33 @@ const Store = {
   },
 };
 const pidNew = () => 'p_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+let savingProject = false;
 async function saveProject(asNew) {
-  if (asNew || !S.pid) S.pid = pidNew();
-  const where = await Store.save({ id: S.pid, name: S.name || 'Без названия', updated: Date.now(), data: projData() });
-  lsSet(KEY_DRAFT, JSON.stringify(S));
-  say((where === 'cloud' ? 'Проект сохранён в вашем аккаунте — откроется и на другом устройстве.' : where === 'tg' ? 'Проект сохранён в Telegram — откроется в этом боте на любом вашем устройстве.' : where === 'local' ? 'Проект сохранён в приложении.' : 'Не удалось сохранить: память недоступна. Сделайте копию для переноса в «Проектах».') + (where === 'fail' ? '' : ' Фото проекта — кнопка с камерой вверху.'), where === 'fail' ? 'bad' : 'ok'); PF.haptic(where === 'fail' ? 'warn' : 'ok');
+  if (savingProject) return;
+  const source = S, id = asNew || !S.pid ? pidNew() : S.pid;
+  const record = { id, name: S.name || 'Без названия', updated: Date.now(), data: deep(projData()) };
+  savingProject = true; $('#btnSave').disabled = true; $('#btnSave').setAttribute('aria-busy', 'true');
+  let where = 'fail';
+  try { where = await Store.save(record); }
+  catch (error) { console.error(error); }
+  finally { savingProject = false; $('#btnSave').disabled = false; $('#btnSave').setAttribute('aria-busy', 'false'); }
+  if (where !== 'fail' && S === source) S.pid = id;
+  flushDraft();
+  say(where === 'cloud' ? 'Проект сохранён в аккаунте.' : where === 'tg' ? 'Проект сохранён в Telegram.' : where === 'local' ? 'Проект сохранён в приложении.' : 'Не удалось сохранить проект. Попробуйте сделать копию для переноса.', where === 'fail' ? 'bad' : 'ok');
+  PF.haptic(where === 'fail' ? 'warn' : 'ok');
   if (!$('#modal').hidden && $('#modal').dataset.kind === 'projects') openProjects();
 }
+function blankProject() {
+  const st = defaultState(); st.name = 'Новый проект';
+  st.rooms = [Object.assign(newRoom('Комната 1', rectWalls(4200, 3600)), { id: 'r1' })];
+  st.floorPat = Object.assign(defaultPat('remnant'), { refRoom: 'r1' });
+  st.mat = { cat: 'laminate', item: 'laminate:0', L: 1380, W: 193, T: 8, shape: 'plank', joint: 0, tone: 'oak' };
+  return st;
+}
 function loadProject(data, pid) {
-  S = migrateState(data); S.pid = pid || null;
-  UI.sel = null; UI.hl = null; UI.variants = null; UI.room = S.rooms[0].id; UI.target = 'floor'; UI.matTarget = 'main'; UI.catView = S.mat.cat || 'laminate';
-  view.fitted = false; recomputeNow(); fitView(); syncAll(); invalidate({ fast: true });
+  S = migrateState(data); S.pid = pid || null; setExpanded(false); UI.pickRef = false;
+  UI.sel = null; UI.hl = null; UI.variants = null; UI.room = S.rooms[0].id; UI.pan = false; UI.item = UI.wall = UI.place = UI.ghost = UI.addTpl = UI.addPrev = null; UI.addRoom = false; UI.wallFocus = -1; UI.target = 'floor'; UI.matTarget = 'main'; UI.catView = S.mat.cat || 'laminate';
+  view.fitted = false; recomputeNow(); fitView(); syncAll(); resetHistory(); invalidate({ fast: true }); flushDraft();
 }
 function openProjects() {
   const list = Store.list();
@@ -2122,7 +2316,7 @@ function openProjects() {
   }).join('');
   openModal('<header><h2>Проекты</h2><button class="icon" data-close type="button" aria-label="Закрыть">' + ICON.del + '</button></header>' +
     '<p class="note">' + (Store.db ? 'Проекты хранятся в вашем аккаунте и видны только вам.' : Store.tg ? 'Проекты хранятся в облаке Telegram и открываются в этом боте на телефоне и компьютере.' : 'Проекты хранятся в этом браузере. Чтобы перенести на другое устройство, сохраните файл проекта.') + '</p>' +
-    '<div class="row-btns"><button class="btn primary" data-pact="save" type="button">Сохранить текущий</button><button class="btn" data-pact="saveas" type="button">Сохранить как новый</button><button class="btn" data-pact="new" type="button">Новый проект</button></div>' +
+    '<div class="row-btns"><button class="btn primary" data-pact="save" type="button">Сохранить текущий</button><button class="btn" data-pact="saveas" type="button">Сохранить как новый</button><button class="btn" data-pact="new" type="button">Новый проект</button><button class="btn" data-pact="example" type="button">Пример</button></div>' +
     '<div class="plist">' + (rows || '<p class="note">Сохранённых проектов пока нет.</p>') + '</div>' +
     '<h3 class="mh">Перенести на другое устройство</h3><p class="note">Копия (.json) — сам проект, чтобы открыть его на другом телефоне или компьютере. Это не картинка: фото проекта — кнопка с камерой вверху.</p>' +
     '<div class="row-btns"><button class="btn" data-pact="export" type="button">Копия для переноса (.json)</button><label class="btn" for="fileIn">Открыть копию</label><input type="file" id="fileIn" accept=".json,.txt,application/json,text/plain" hidden><button class="btn" data-pact="paste" type="button">Вставить текст</button></div>', 'projects');
@@ -2141,7 +2335,7 @@ $('#modal').addEventListener('click', async e => {
   const a = e.target.closest('[data-pact]'); if (!a) return;
   const act = a.dataset.pact;
   if (act === 'save') saveProject(false); else if (act === 'saveas') saveProject(true);
-  else if (act === 'new') { const st = defaultState(); st.name = 'Новый этаж'; st.rooms = [Object.assign(newRoom('Комната 1', rectWalls(4200, 3600)), { id: 'r1' })]; st.floorPat = Object.assign(defaultPat('remnant'), { refRoom: 'r1' }); st.mat = { cat: 'laminate', item: 'laminate:0', L: 1380, W: 193, T: 8, shape: 'plank', joint: 0, tone: 'oak' }; loadProject(st, null); closeModal(); setTab('plan'); say('Новый проект: впишите размеры комнаты.'); }
+  else if (act === 'new' || act === 'example') { loadProject(act === 'new' ? blankProject() : defaultState(), null); closeModal(); setTab('plan'); say(act === 'new' ? 'Введите размеры первой комнаты.' : 'Открыт пример с двумя комнатами.'); }
   else if (act === 'export') exportProject();
   else if (act === 'paste') openModal('<header><h2>Вставить проект</h2><button class="icon" data-close type="button" aria-label="Закрыть">' + ICON.del + '</button></header><textarea class="code" id="pasteArea" placeholder="Вставьте сюда текст файла проекта"></textarea><button class="btn primary" data-pact="doPaste" type="button">Открыть</button>');
   else if (act === 'doPaste') importText($('#pasteArea').value);
@@ -2149,7 +2343,10 @@ $('#modal').addEventListener('click', async e => {
 function openModal(html, kind) { const m = $('#modal'); $('#modalBox').innerHTML = html; m.dataset.kind = kind || ''; m.hidden = false; syncTgBack(); }
 function closeModal() { $('#modal').hidden = true; $('#modal').dataset.kind = ''; UI.delArm = null; SHARE = null; syncTgBack(); }
 document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.target.matches('input,textarea,select')) { e.preventDefault(); moveHistory(!e.shiftKey); return; }
   if (e.key !== 'Escape') return;
+  if (UI.expanded && $('#modal').hidden) { setExpanded(false); return; }
+  if (UI.pickRef && $('#modal').hidden) { ACT['dir-pick'](); return; }
   if (!$('#modal').hidden) closeModal(); else if (UI.place) ACT['place-cancel'](); else if (UI.item) ACT['item-back'](); else if (UI.wall) ACT['wall-back']();
 });
 
@@ -2162,39 +2359,95 @@ document.addEventListener('click', e => {
   const b = e.target.closest && e.target.closest('[data-view]'); if (!b) return;
   const v = b.dataset.view;
   if (v === 'fit') { fitView(); draw(); }
+  else if (v === 'undo' || v === 'redo') moveHistory(v === 'undo');
+  else if (v === 'zoom-out' || v === 'zoom-in') { view.autoFit = false; view.s = clamp(view.s * (v === 'zoom-in' ? 1.35 : 1 / 1.35), 0.0001, 20); draw(); }
+  else if (v === 'expand') setExpanded(!UI.expanded);
+  else if (v === 'pan') {
+    UI.pan = !UI.pan;
+    if (UI.pan) { UI.pickRef = false; UI.place = UI.addTpl = UI.addPrev = UI.ghost = null; }
+    renderCtxbar(); modeHint(); draw();
+  }
   else if (v === 'labels') { UI.labels = !UI.labels; syncToolbar(); draw(); saveUI(); say(UI.labels ? 'Размеры на карте показаны.' : 'Размеры на карте скрыты.'); }
   else if (v === 'style') { UI.style = UI.style === 'scheme' ? 'wood' : 'scheme'; syncToolbar(); draw(); saveUI(); say(UI.style === 'scheme' ? 'Схема: жёлтые — подрезки, красные — узкие куски.' : 'Вид «дерево».'); }
 });
+function syncMapMode() {
+  const b = $('#mapMode'); b.hidden = UI.mode === 'view'; $('#mapCaption').hidden = UI.mode !== 'view';
+  b.setAttribute('aria-pressed', String(UI.pan));
+  b.querySelector('span').textContent = UI.pan ? 'Обзор' : 'Правка';
+  b.querySelector('svg').innerHTML = UI.pan ? '<path d="M8 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a6 6 0 0 1-6 6h-1c-2 0-3-1-4-3l-4-5c-1-2 1-3 3-1z"/>' : '<path d="M4 20l4-1 12-12-3-3L5 16zM14 7l3 3"/>';
+  $('#nudge').hidden = UI.mode !== 'pattern' || UI.pan;
+  b.setAttribute('aria-label', UI.pan ? 'Обзор. Нажмите для правки' : 'Правка. Нажмите для обзора');
+  cv.className = 'm-' + (UI.pan ? 'view' : UI.mode);
+}
+function setExpanded(expanded) {
+  UI.expanded = expanded; work.classList.toggle('map-expanded', expanded);
+  const b = $('[data-view="expand"]'); b.setAttribute('aria-pressed', String(expanded));
+  b.title = expanded ? 'Вернуть настройки' : 'На весь экран'; b.setAttribute('aria-label', b.title);
+  b.querySelector('path').setAttribute('d', expanded ? 'M9 3v6H3M15 3v6h6M21 15h-6v6M3 15h6v6' : 'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6');
+  if (!expanded) applyMapH();
+  requestAnimationFrame(resizeCanvas); syncTgBack();
+}
 function syncToolbar() {
   $$('[data-view="labels"]').forEach(b => b.setAttribute('aria-pressed', String(UI.labels)));
   $$('[data-view="style"]').forEach(b => b.setAttribute('aria-pressed', String(UI.style === 'scheme')));
-  cv.className = 'm-' + UI.mode; $('#nudge').hidden = UI.mode !== 'pattern'; syncStep(); renderCtxbar();
+  syncMapMode(); syncStep(); renderCtxbar();
   if (UI.mode === 'pattern') $('#nudgeTarget').textContent = unitName(UI.target).toLowerCase();
 }
 const work = $('#work'), mapcol = $('#mapcol'), splitter = $('#splitter');
 const isNarrow = () => window.matchMedia('(max-width:900px)').matches;
-function setMapH(h) { const total = work.clientHeight; if (!total) return; h = clamp(h, 170, Math.max(170, total - 170)); UI.mapH = h / total; work.style.setProperty('--mapH', Math.round(h) + 'px'); }
-function applyMapH() { if (!isNarrow()) return; setMapH((UI.mapH || 0.5) * work.clientHeight); }
+function setMapH(h, remember = true) {
+  const total = work.clientHeight; if (!total || UI.expanded || document.documentElement.classList.contains('keyboard')) return;
+  const nav = $('#tabs').offsetHeight + splitter.offsetHeight;
+  const available = Math.max(0, total - nav);
+  const chrome = $('.maptools').offsetHeight + $('.mapbar').offsetHeight + $('.mapfoot').offsetHeight;
+  const maxMap = Math.max(0, available - 120);
+  const minMap = Math.min(maxMap, chrome + 100);
+  h = clamp(h, minMap, maxMap); if (remember && available > 0) UI.mapH = h / available;
+  work.style.setProperty('--mapH', Math.round(h) + 'px');
+}
+function applyMapH() {
+  if (!isNarrow() || UI.expanded) return;
+  const available = work.clientHeight - $('#tabs').offsetHeight - splitter.offsetHeight;
+  const fraction = UI.mapH || (available < 540 ? 0.62 : 0.54);
+  setMapH(fraction * available, false);
+}
+let viewportBase = 0, viewportWidth = 0;
+function updateViewport() {
+  const vp = window.visualViewport;
+  const focused = document.activeElement;
+  const typing = focused && focused.matches('input:not([type="checkbox"]):not([type="file"]),textarea');
+  const height = vp && vp.scale < 1.1 ? vp.height : window.innerHeight;
+  if (!typing || Math.abs(viewportWidth - window.innerWidth) > 80) { viewportBase = height; viewportWidth = window.innerWidth; }
+  const keyboard = !!(isNarrow() && typing && Math.max(viewportBase, window.innerHeight) - height > 100);
+  document.documentElement.classList.toggle('keyboard', keyboard);
+  document.documentElement.style.setProperty('--app-height', Math.round(height) + 'px');
+  if (keyboard && focused.closest('.panel')) requestAnimationFrame(() => focused.scrollIntoView({ block: 'nearest' }));
+  else applyMapH();
+}
+if (window.visualViewport) window.visualViewport.addEventListener('resize', updateViewport);
+window.addEventListener('resize', updateViewport);
+document.addEventListener('focusin', updateViewport);
+document.addEventListener('focusout', () => setTimeout(updateViewport, 0));
 let spl = null;
 splitter.addEventListener('pointerdown', e => { spl = { y: e.clientY, h: mapcol.getBoundingClientRect().height, moved: false }; splitter.setPointerCapture(e.pointerId); });
 splitter.addEventListener('pointermove', e => { if (!spl) return; if (Math.abs(e.clientY - spl.y) > 4) spl.moved = true; if (spl.moved) setMapH(spl.h + (e.clientY - spl.y)); });
-/* нажатие без протяжки: карта крупно ↔ поровну */
-const splEnd = () => { if (!spl) return; if (!spl.moved) setMapH((UI.mapH || 0.5) > 0.6 ? 0.5 * work.clientHeight : 0.72 * work.clientHeight); spl = null; saveUI(); };
+/* Нажатие на разделитель разворачивает карту. */
+const splEnd = () => { if (!spl) return; if (!spl.moved) setExpanded(true); spl = null; saveUI(); };
 splitter.addEventListener('pointerup', splEnd); splitter.addEventListener('pointercancel', () => { spl = null; });
-splitter.addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setMapH(mapcol.getBoundingClientRect().height + (e.key === 'ArrowDown' ? 30 : -30)); saveUI(); } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setMapH((UI.mapH || 0.5) > 0.6 ? 0.5 * work.clientHeight : 0.72 * work.clientHeight); saveUI(); } });
+splitter.addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setMapH(mapcol.getBoundingClientRect().height + (e.key === 'ArrowDown' ? 30 : -30)); saveUI(); } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded(true); saveUI(); } });
 function saveUI() { lsSet(KEY_UI, JSON.stringify({ tab: UI.tab, style: UI.style, labels: UI.labels, step: UI.step, helpSeen: !!UI.helpSeen, mapH: UI.mapH, room: UI.room, installOff: !!UI.installOff, open: UI.open })); }
 function loadUI() { try { const u = JSON.parse(lsGet(KEY_UI) || 'null'); if (u) Object.assign(UI, { tab: MODE_OF[u.tab] ? u.tab : 'plan', style: u.style || 'wood', labels: u.labels !== false, step: u.step || 10, helpSeen: !!u.helpSeen || u.help === false, mapH: u.mapH || null, room: u.room || UI.room, installOff: !!u.installOff, open: u.open && typeof u.open === 'object' ? u.open : {} }); } catch (e) { /* по умолчанию */ } UI.mode = MODE_OF[UI.tab]; }
 function openHelp() {
   openModal('<header><h2>Как пользоваться</h2><button class="icon" data-close type="button" aria-label="Закрыть">' + ICON.del + '</button></header>' +
     '<div class="help"><ol>' +
-    '<li><b>Комнаты.</b> Впишите длину и ширину комнаты или нарисуйте её на карте: «+ Комната» под картой. Выбранную комнату тяните пальцем: у соседней стены она прилипнет, в общей стене сразу появится проём, а размер стены разделится по стыку.</li>' +
+    '<li><b>Комнаты.</b> Впишите длину и ширину комнаты. Нажмите «+ Комната», чтобы добавить следующую по размерам или нарисовать её на плане. Выбранную комнату тяните пальцем: у соседней стены она прилипнет, в общей стене сразу появится проём, а размер стены разделится по стыку.</li>' +
     '<li><b>Проёмы и ниши — куда сами решите.</b> «+ Проём» или «+ Ниша» под картой, потом ведите пальцем по стене: видно, сколько до каждого угла. Отпустите — встанет там. Готовый проём или нишу тяните по стене, кружки на краях — ширина, ромб — глубина ниши. Точные цифры — в полях под картой.</li>' +
     '<li><b>Покрытие.</b> Выберите вид и размер планки или впишите свой размер.</li>' +
-    '<li><b>Рисунок.</b> Выберите рисунок. Тяните его пальцем по карте, стрелкой в центре меняйте направление. «Подобрать» найдёт положение без узких подрезок у стен.</li>' +
+    '<li><b>Рисунок.</b> Выберите рисунок. Тяните его внутри комнаты, стрелкой в центре меняйте направление. «По стене» выравнивает рисунок по выбранной стене. «Подобрать» найдёт положение без узких подрезок у стен.</li>' +
     '<li><b>Расчёт.</b> С чего начать, что приходит к каждой стене, ряды, подрезки и сколько покупать. Нажмите на доску на карте — покажу, как её пилить.</li>' +
     '<li><b>Фото проекта.</b> Кнопка с камерой вверху — план с подрезками, сколько покупать, комнаты и как укладывать одной картинкой. На iPhone — «Сохранить в Фото».</li>' +
     '</ol></div>' +
-    '<p class="note"><b>Карта:</b> один палец — двигать (на шаге «Рисунок» — двигать рисунок), два пальца — масштаб и сдвиг карты. Кнопка с рамкой под картой — вписать план в экран. Полоску между картой и панелью можно тянуть или нажать — карта станет крупнее.</p>' +
+    '<p class="note"><b>Управление картой.</b> В режиме «Правка» перетаскивайте объекты или рисунок, в режиме «Обзор» перемещайте сам план. Два пальца меняют масштаб. Кнопки отмены и повтора возвращают изменения. Разверните план кнопкой справа вверху, потяните разделитель для изменения его размера.</p>' +
     '<button class="btn primary" data-close type="button">Понятно</button>', 'help');
   UI.helpSeen = true; saveUI();
 }
@@ -2212,12 +2465,14 @@ document.addEventListener('click', e => {
 let TG = null;
 function syncTgBack() {
   if (!TG || !PF.version('6.1')) return;
-  const need = !$('#modal').hidden || !$('#pieceInfo').hidden || !!UI.addTpl || !!UI.wall || !!UI.item || !!UI.place || UI.tab !== 'plan';
+  const need = UI.expanded || UI.pickRef || !$('#modal').hidden || !$('#pieceInfo').hidden || !!UI.addTpl || !!UI.wall || !!UI.item || !!UI.place || UI.tab !== 'plan';
   try { if (need) TG.BackButton.show(); else TG.BackButton.hide(); } catch (e) { /* старый клиент */ }
 }
 function tgBack() {
   const tabs = ['plan', 'mat', 'pat', 'res'];
   if (!$('#modal').hidden) closeModal();
+  else if (UI.expanded) setExpanded(false);
+  else if (UI.pickRef) ACT['dir-pick']();
   else if (!$('#pieceInfo').hidden) ACT['piece-close']();
   else if (UI.addTpl) ACT['add-cancel']();
   else if (UI.place) ACT['place-cancel']();
@@ -2263,11 +2518,14 @@ function start() {
   readColors(); loadUI();
   const draft = lsGet(KEY_DRAFT);
   if (draft) { try { S = migrateState(JSON.parse(draft)); } catch (e) { S = defaultState(); } }
-  else { S = defaultState(); }
+  else { S = blankProject(); }
   UI.catView = S.mat.cat || 'eng';
   recomputeNow();
   setTab(UI.tab); syncAll(); modeHint();
-  if (!UI.helpSeen && !draft) setTimeout(openHelp, 400);
+  resetHistory();
+  if (!draft) say('Введите размеры первой комнаты в панели.');
+  flushDraft();
+  updateViewport();
   new ResizeObserver(() => { applyMapH(); resizeCanvas(); }).observe(work);
   new ResizeObserver(() => resizeCanvas()).observe(cv);
   applyMapH(); resizeCanvas();
